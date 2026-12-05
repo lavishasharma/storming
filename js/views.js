@@ -15,7 +15,7 @@ function renderTop(route) {
   const cur = route.startsWith('idea-') ? 'feed' : route.startsWith('project') ? 'projects' : route;
   const people = [...ORDER.map(S.user), ...S.db.users.filter(u => !ORDER.includes(u.id))].filter(Boolean);
   $('#top').innerHTML = `<div class="top-in">
-    <a class="logo" href="#feed" aria-label="storming home">${ic('bolt', 24)}storming</a>
+    <a class="logo" href="#feed" aria-label="storming home">${ic('bolt', 24)}Storming</a>
     <nav class="nav" aria-label="Main">${NAV.map(([h, l]) => `<a href="#${h}" ${cur === h ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav>
     <div class="tools">
       <div class="anchor"><button class="ibtn" data-act="pop" data-p="bell" aria-label="Notifications, ${unread} unread" aria-expanded="${ui.pop === 'bell'}">${ic('bell')}${unread ? `<span class="dot">${unread}</span>` : ''}</button>
@@ -239,7 +239,7 @@ function projectView(id) {
   if (ui.ptab === 'log') body = `${canPost && active ? `<form data-form="log" data-id="${p.id}" style="gap:10px"><div class="grid2"><label>Type<select name="type"><option value="update">Progress update</option><option value="in-person">In-person session</option><option value="milestone">Milestone</option></select></label><label>When<input type="date" name="date" value="${new Date().toLocaleDateString('en-CA')}"></label></div>
       <label>What happened<textarea name="text" required maxlength="1500" placeholder="Met at the studio, recorded three takes of the motif…" style="min-height:76px"></textarea></label><div><button class="btn pri">Add to log</button></div></form>` : ''}
     <ol class="tl">${p.log.slice().sort((a, b) => b.at - a.at).map(l => `<li class="${l.type === 'in-person' ? 'ip' : ''}"><time>${esc(fmtDate(l.at))} · ${l.type === 'in-person' ? 'In person' : l.type === 'milestone' ? 'Milestone' : 'Update'} · ${esc(S.user(l.by).name)}</time>${esc(l.text)}</li>`).join('')}</ol>`;
-  if (ui.ptab === 'team') body = `<div class="scroll"><table class="stack"><thead><tr><th>Member</th><th>Role</th><th>${p.ownership === 'credit' ? 'Credit' : 'Share'}</th><th>Feedback</th></tr></thead>
+  if (ui.ptab === 'team') body = `<div class="scroll"><table class="stk"><thead><tr><th>Member</th><th>Role</th><th>${p.ownership === 'credit' ? 'Credit' : 'Share'}</th><th>Feedback</th></tr></thead>
       <tbody>${p.members.map(m => { const u = S.user(m.userId), r = S.rep(u.id); return `<tr><td data-l="Member">${ulink(u, 'sm', true)}</td><td data-l="Role">${esc(m.role)}</td><td data-l="${p.ownership === 'credit' ? 'Credit' : 'Share'}">${p.ownership === 'credit' ? (m.userId === p.ownerId ? 'Owner' : 'Credited') : m.share + '%'}</td><td data-l="Feedback">${r.n ? r.avg.toFixed(1) + ' / 5' : '–'}</td></tr>`; }).join('')}</tbody></table></div>
     <dl class="kv"><dt>Ownership</dt><dd>${esc(S.OWNERSHIP[p.ownership].name)}</dd><dt>License</dt><dd>${esc(S.LICENSES[p.license].name)}</dd><dt>Started</dt><dd>${esc(fmtDate(p.createdAt))}</dd>${p.completedAt ? `<dt>Completed</dt><dd>${esc(fmtDate(p.completedAt))}</dd>` : ''}</dl>
     ${idea && idea.form.terms ? `<div class="panel tint"><b>Terms everyone agreed to</b><p class="small">${esc(idea.form.terms)}</p></div>` : ''}`;
@@ -348,7 +348,7 @@ function licensingView() {
       <div class="flow">${steps.map(([i, t, d]) => `<div><span class="ico">${ic(i, 26)}</span><b>${t}</b><p class="small" style="opacity:.92">${d}</p></div>`).join('')}</div></div></section>
     <div class="wrap stack" style="gap:36px">
       <section class="sec"><h2>Choose a license for each idea</h2><p class="muted" style="max-width:70ch">Storming Standard is the default, like the standard license on a video platform. The Creative Commons options are the same public licenses used across the web.</p>
-        <div class="scroll"><table class="stack"><thead><tr><th>License</th><th>What it means</th><th>Reuse</th><th>Commercial</th><th>Adaptations</th><th>Good for</th></tr></thead>
+        <div class="scroll"><table class="stk"><thead><tr><th>License</th><th>What it means</th><th>Reuse</th><th>Commercial</th><th>Adaptations</th><th>Good for</th></tr></thead>
         <tbody>${L.map(([k, l]) => `<tr><td data-l="License"><b>${esc(l.name)}</b></td><td data-l="Meaning">${esc(l.desc)}</td><td data-l="Reuse" class="${yn(l.reuse)}">${esc(l.reuse)}</td><td data-l="Commercial" class="${yn(l.commercial)}">${esc(l.commercial)}</td><td data-l="Adaptations" class="${yn(l.adapt)}">${esc(l.adapt)}</td><td data-l="Good for">${esc(l.best)}</td></tr>`).join('')}</tbody></table></div></section>
       <section class="sec"><h2>When Idea ID finds a match</h2>
         <div class="grid3">
@@ -358,7 +358,7 @@ function licensingView() {
         </div>
         <p class="small muted">If your idea is the one matched, you can reply on the report with your own drafts and dates. Reviewers look at both records before deciding.</p></section>
       <section class="sec"><h2>Ownership in compatibility forms</h2>
-        <div class="scroll"><table class="stack"><thead><tr><th>Model</th><th>Who owns the result</th><th>Used when</th></tr></thead><tbody>
+        <div class="scroll"><table class="stk"><thead><tr><th>Model</th><th>Who owns the result</th><th>Used when</th></tr></thead><tbody>
           <tr><td data-l="Model"><b>Credit</b></td><td data-l="Who owns">The creator. Contributors are credited on the work.</td><td data-l="Used when">One person’s vision, helpers giving notes or small pieces</td></tr>
           <tr><td data-l="Model"><b>Split</b></td><td data-l="Who owns">Everyone, by the percentages in the form.</td><td data-l="Used when">Co-writing, bands, co-founded projects</td></tr>
           <tr><td data-l="Model"><b>Revenue share</b></td><td data-l="Who owns">The creator. Contributors get a share of income.</td><td data-l="Used when">Live shows, releases, products with a clear owner</td></tr>
