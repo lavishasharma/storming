@@ -1,21 +1,39 @@
 /* storming: click actions, form handlers and modals */
 const A = {}, F = {};
-const commit = (msg) => { const ok = S.save(); render(); if (msg) toast(ok === false ? msg + ' (couldn’t save in this browser)' : msg); };
 const go = h => { if (location.hash === h) render(); else location.hash = h; };
-const joinIfProject = c => {
-  const i = S.idea(c.ideaId), p = i && i.projectId && S.project(i.projectId);
-  if (!p || c.status !== 'accepted' || S.isMember(p, c.userId)) return;
-  p.members.push({userId:c.userId, role:c.role || 'Contributor', share:p.ownership === 'credit' ? 0 : Math.min(+i.form.share || 0, 10)});
-  p.log.push({id:S.uid('l'), type:'milestone', by:p.ownerId, text:`${S.user(c.userId).name} joined as ${c.role}.`, at:Date.now()});
-  S.notify(c.userId, `You’re on the team for “${p.title}”`, '#project-' + p.id);
-};
+const busy = (form, on) => form && $$('button', form).forEach(b => { b.disabled = on; });
+/* Run one change (demo or live), then save or reload, redraw and say what happened.
+   o.form: disable its buttons while waiting. o.err: show errors there instead of a toast.
+   o.close: close the modal on success. o.then(result): e.g. go to the new page. */
+async function run(op, args, msg, o = {}) {
+  busy(o.form, true);
+  let r;
+  try { r = await S.act(op, ...args); }
+  catch (e) {
+    busy(o.form, false);
+    const t = S.errText(e);
+    if (o.err) { o.err.textContent = t; o.err.hidden = false; } else toast(t);
+    return;
+  }
+  if (o.close) closeModal();
+  let saved = true;
+  if (S.live) await Cloud.refresh().catch(() => {}); else saved = S.save();
+  if (o.then) o.then(r);
+  render();
+  const m = typeof msg === 'function' ? msg(r) : msg;
+  if (m) toast(saved === false ? m + ' (couldn’t save in this browser)' : m);
+}
 
 /* ---------- shell ---------- */
 A.close = () => closeModal();
 A.pop = el => { ui.pop = ui.pop === el.dataset.p ? null : el.dataset.p; renderTop(route()); const p = $('.pop'); p && p.querySelector('button,a')?.focus(); };
 A['close-pop'] = () => { ui.pop = null; };
-A.note = el => { const n = S.db.notes.find(x => x.id === el.dataset.id); if (n) n.read = true; ui.pop = null; S.save(); if (!n || location.hash === n.href) render(); };
-A['read-all'] = () => { S.db.notes.filter(n => n.to === S.db.meId).forEach(n => n.read = true); S.save(); renderTop(route()); };
+A.note = el => {
+  const n = S.db.notes.find(x => x.id === el.dataset.id); ui.pop = null;
+  if (n && !n.read) { n.read = true; S.act('markRead', n.id).then(() => S.live || S.save()).catch(() => {}); }
+  if (!n || location.hash === n.href) render();
+};
+A['read-all'] = () => S.act('readAll').then(() => { S.db.notes.filter(n => n.to === S.db.meId).forEach(n => n.read = true); if (!S.live) S.save(); renderTop(route()); }).catch(e => toast(S.errText(e)));
 A.persona = el => { S.db.meId = el.dataset.id; ui.pop = null; ui.scope = 'all'; S.save(); render(); toast(`Now viewing as ${S.me().name}`); };
 A.reset = () => { ui.pop = null; renderTop(route()); confirmBox('Reset sample data?', 'Every account, idea and project goes back to the starting sample. Anything you added is removed.', 'Reset', () => { S.reset(); Object.assign(ui, {dom:'all', q:'', scope:'all', sort:'new'}); go('#feed'); toast('Sample data reset'); }, true); };
 A.dom = el => { ui.dom = el.dataset.id; render(); };
@@ -102,8 +120,7 @@ function ideaModal(i) {
     err.hidden = true;
     if (ed) {
       const note = (fd.get('note') || '').trim() || 'Edited';
-      S.editIdea(i, data, note); i.versions[i.versions.length - 1].fp = S.fingerprint(data, Date.now());
-      closeModal(); commit('Saved as version ' + i.versions.length); return;
+      run('editIdea', [i.id, data, note], () => 'Saved as version ' + (S.idea(i.id)?.versions.length || ''), {form, err, close:true}); return;
     }
     const matches = S.earlierMatches({...data, createdAt:Date.now()});
     if (matches.length && !form.dataset.ok) {
@@ -113,13 +130,10 @@ function ideaModal(i) {
         <div class="row"><button type="button" class="btn sm pri" data-choice="credit">Credit it and file</button><button type="button" class="btn sm" data-choice="anyway">It’s different, file anyway</button></div></div>`;
       $('#match', m).scrollIntoView({block:'nearest'}); return;
     }
-    if (form.dataset.ok === 'credit') data.credits = matches.filter(x => S.canSeeIdea(x.idea, me)).map(x => x.idea.id);
-    const ni = S.addIdea(me, data);
-    if (form.dataset.ok === 'credit') data.credits.forEach(cid => S.notify(S.idea(cid).authorId, `${me.name} credited your idea in “${ni.title}”`, '#idea-' + ni.id));
-    const strong = matches.find(x => x.sim >= S.STRONG);
-    if (form.dataset.ok === 'anyway' && strong) S.report('u11', {target:me.id, ideaId:ni.id, originalId:strong.idea.id, reason:'theft', details:'Automatic: Idea ID found a strong match with an earlier idea and the poster filed without credit.'});
-    closeModal(); S.save(); go('#idea-' + ni.id);
-    toast(ni.review === 'pending' ? 'Filed and sent for review' : `Filed. Fingerprint ${ni.fp.slice(0, 8)}`);
+    data.credits = form.dataset.ok === 'credit' ? matches.filter(x => S.canSeeIdea(x.idea, me)).map(x => x.idea.id) : [];
+    const strong = form.dataset.ok === 'anyway' && matches.find(x => x.sim >= S.STRONG);
+    run('addIdea', [data, strong ? strong.idea.id : null], r => r.review === 'pending' ? 'Filed and sent for review' : `Filed. Fingerprint ${String(r.fp).slice(0, 8)}`,
+      {form, err, close:true, then:r => go('#idea-' + r.id)});
   });
 }
 
@@ -146,7 +160,7 @@ function contributeModal(i) {
         ${f.nda ? '<label class="check"><input type="checkbox" name="nda" required> I’ll keep unreleased material confidential</label>' : ''}</fieldset>
       <fieldset><legend>Who sees this contribution</legend><div class="opts">
         <label class="opt"><input type="radio" name="vis" value="public" checked><span><b>Public</b><span class="hint">Anyone who can see the idea</span></span></label>
-        <label class="opt"><input type="radio" name="vis" value="private"><span><b>Private</b><span class="hint">Only ${esc(a.name)}${a.guardianId ? ' and their guardian' : ''}</span></span></label></div></fieldset>
+        <label class="opt"><input type="radio" name="vis" value="private"><span><b>Private</b><span class="hint">Only ${esc(a.name)}${S.isMinor(a) ? ' and their guardian' : ''}</span></span></label></div></fieldset>
       <p class="err" id="cerr" hidden></p>
       <div class="mfoot"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn bolt">${needG ? 'Send to my guardian' : 'Send contribution'}</button></div></form>`);
   const form = $('#cf', m);
@@ -159,19 +173,12 @@ function contributeModal(i) {
     const fd = new FormData(form), err = $('#cerr', m), o = ans();
     const miss = !fd.get('message').trim() ? 'Say what you’d bring.' : !fd.get('role').trim() ? 'Name your role.' : !fd.get('agree') ? 'Agree to the terms to send a contribution.' : (f.nda && !fd.get('nda')) ? 'Confirm you’ll keep unreleased material confidential.' : '';
     if (miss) { err.textContent = miss; err.hidden = false; return; }
-    const c = {id:S.uid('c'), ideaId:i.id, userId:me.id, role:fd.get('role').trim(), message:fd.get('message').trim(), visibility:fd.get('vis'), agreed:true, at:Date.now(), ...o, status:needG ? 'awaiting-guardian' : 'pending'};
-    S.db.contributions.push(c);
-    if (needG) S.askGuardian(me, 'contribute', `Send a contribution to “${i.title}” by ${a.name} (adult)`, {ref:c.id});
-    else { S.notify(a.id, `${me.name} sent a ${c.visibility} contribution to “${i.title}”`, '#idea-' + i.id); if (a.guardianId) S.notify(a.guardianId, `${me.name} sent a contribution to ${a.name}’s idea`, '#idea-' + i.id); }
-    closeModal(); commit(needG ? 'Sent to your guardian for approval' : 'Contribution sent');
+    run('contribute', [i.id, {role:fd.get('role').trim(), message:fd.get('message').trim(), visibility:fd.get('vis'), ...o}],
+      r => r === 'guardian' ? 'Sent to your guardian for approval' : 'Contribution sent', {form, err, close:true});
   });
 }
-A.accept = el => {
-  const c = S.contrib(el.dataset.id), r = S.accept(c, S.me());
-  joinIfProject(c);
-  commit(r === 'guardian' ? 'Sent to your guardian to approve' : `${S.user(c.userId).name} accepted`);
-};
-A.decline = el => { const c = S.contrib(el.dataset.id); c.status = 'declined'; S.notify(c.userId, `Your contribution to “${S.idea(c.ideaId).title}” wasn’t accepted this time`, '#idea-' + c.ideaId); commit('Declined'); };
+A.accept = el => { const who = S.user(S.contrib(el.dataset.id).userId); run('accept', [el.dataset.id], r => r === 'guardian' ? 'Sent to your guardian to approve' : `${who.name} accepted`); };
+A.decline = el => run('decline', [el.dataset.id], 'Declined');
 
 A['start-project'] = el => {
   const i = S.idea(el.dataset.id), acc = S.db.contributions.filter(c => c.ideaId === i.id && c.status === 'accepted');
@@ -183,24 +190,15 @@ A['start-project'] = el => {
       <div class="panel tint"><b>Team</b><div class="stack" style="gap:8px">${[S.user(i.authorId), ...acc.map(c => S.user(c.userId))].map((u, k) => `<div class="row between">${ulink(u)}<span class="small muted">${k ? esc(acc[k - 1].role) : 'Lead'}</span></div>`).join('')}</div>
         <span class="small muted">Ownership: ${esc(S.OWNERSHIP[i.form.ownership].name)}</span></div>
       <div class="mfoot"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri">Start project</button></div></form>`);
-  $('#pf', m).onsubmit = e => { e.preventDefault(); const fd = new FormData(e.target); const p = S.createProject(i, {title:fd.get('title').trim(), desc:fd.get('desc').trim(), visibility:fd.get('vis')}); closeModal(); S.save(); ui.ptab = 'discussion'; go('#project-' + p.id); toast('Project started'); };
+  $('#pf', m).onsubmit = e => { e.preventDefault(); const fd = new FormData(e.target);
+    run('createProject', [i.id, {title:fd.get('title').trim(), desc:fd.get('desc').trim(), visibility:fd.get('vis')}], 'Project started',
+      {form:e.target, close:true, then:pid => { ui.ptab = 'discussion'; go('#project-' + pid); }}); };
 };
 
-A['claim-credit'] = el => {
-  const later = S.idea(el.dataset.id), orig = S.idea(el.dataset.orig), me = S.me();
-  S.notify(later.authorId, `${me.name} asked you to credit “${orig.title}” on “${later.title}”`, '#idea-' + later.id);
-  later.creditAsks = [...(later.creditAsks || []), {by:me.id, orig:orig.id, at:Date.now()}];
-  commit(`Asked ${S.user(later.authorId).name} for credit`);
-};
-A['del-comment'] = el => confirmBox('Remove this comment?', 'It will be hidden from everyone.', 'Remove', () => { S.db.comments = S.db.comments.filter(c => c.id !== el.dataset.id); commit('Comment removed'); }, true);
+A['claim-credit'] = el => { const who = S.user(S.idea(el.dataset.id).authorId); run('askCredit', [el.dataset.id, el.dataset.orig], `Asked ${who.name} for credit`); };
+A['del-comment'] = el => confirmBox('Remove this comment?', 'It will be hidden from everyone.', 'Remove', () => run('delComment', [el.dataset.id], 'Comment removed'), true);
 
-F.comment = form => {
-  const me = S.me(), i = S.idea(form.dataset.id), text = form.text.value.trim(); if (!text) return;
-  S.db.comments.push({id:S.uid('m'), ideaId:i.id, userId:me.id, text, at:Date.now()});
-  if (i.authorId !== me.id) S.notify(i.authorId, `${me.name} commented on “${i.title}”`, '#idea-' + i.id);
-  const a = S.user(i.authorId); if (a.guardianId && a.guardianId !== me.id && me.id !== a.id) S.notify(a.guardianId, `${me.name} commented on ${a.name}’s idea`, '#idea-' + i.id);
-  commit('Comment posted');
-};
+F.comment = form => { const text = form.text.value.trim(); if (text) run('comment', [form.dataset.id, text], 'Comment posted', {form}); };
 
 /* ---------- reports and moderation ---------- */
 A.report = el => {
@@ -214,27 +212,23 @@ A.report = el => {
       <div class="mfoot"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn bad">Send report</button></div></form>`);
   const form = $('#rf', m), sync = () => { $('#origl', m).hidden = form.reason.value !== 'theft'; };
   sync(); form.addEventListener('change', sync);
-  form.onsubmit = e => { e.preventDefault(); const fd = new FormData(form); S.report(me.id, {target:t.id, ideaId:ideaId || null, originalId:fd.get('reason') === 'theft' ? (fd.get('orig') || null) : null, reason:fd.get('reason'), details:fd.get('details').trim()}); closeModal(); commit('Report sent to Trust & Safety'); };
+  form.onsubmit = e => { e.preventDefault(); const fd = new FormData(form);
+    run('report', [{target:t.id, ideaId:ideaId || null, originalId:fd.get('reason') === 'theft' ? (fd.get('orig') || null) : null, reason:fd.get('reason'), details:fd.get('details').trim()}],
+      'Report sent to Trust & Safety', {form, close:true}); };
 };
 F.decide = (form, sub) => {
   const a = sub?.value || 'dismiss', r = S.db.reports.find(x => x.id === form.dataset.id), note = form.note.value.trim();
-  const run = () => { S.decide(r.id, a, note); if (a === 'ban' && r.ideaId) S.idea(r.ideaId).removed = true; commit(a === 'ban' ? `${S.user(r.target).name} banned` : a === 'warn' ? 'Warning sent' : 'Report dismissed'); };
-  a === 'ban' ? confirmBox(`Ban ${S.user(r.target).name}?`, 'Their ideas and profile are hidden and they can’t post. They can appeal once within 30 days.', 'Ban', run, true) : run();
+  const doIt = () => run('decide', [r.id, a, note], a === 'ban' ? `${S.user(r.target).name} banned` : a === 'warn' ? 'Warning sent' : 'Report dismissed', {form});
+  a === 'ban' ? confirmBox(`Ban ${S.user(r.target).name}?`, 'Their ideas and profile are hidden and they can’t post. They can appeal once within 30 days.', 'Ban', doIt, true) : doIt();
 };
-F.review = (form, sub) => {
-  const i = S.idea(form.dataset.id), a = S.user(i.authorId), v = sub?.value || 'approved';
-  i.review = v; i.reviewNote = form.note.value.trim();
-  S.notify(a.id, v === 'approved' ? `“${i.title}” was approved and is now visible` : `“${i.title}” wasn’t approved. ${i.reviewNote}`, '#idea-' + i.id);
-  if (a.guardianId) S.notify(a.guardianId, `Trust & Safety ${v === 'approved' ? 'approved' : 'did not approve'} ${a.name}’s post`, '#idea-' + i.id);
-  commit(v === 'approved' ? 'Post approved' : 'Post not approved');
-};
-A['ban-user'] = el => { const u = S.user(el.dataset.id); confirmBox(`Ban ${u.name}?`, 'Their average feedback is below 2.5 across three or more collaborations.', 'Ban', () => { S.ban(u.id, 'Average feedback below 2.5 across three or more collaborations.'); commit(`${u.name} banned`); }, true); };
-A['clear-flag'] = el => { const u = S.user(el.dataset.id); u.flagCleared = true; u.warnings = (u.warnings || 0) + 1; S.notify(u.id, 'Trust & Safety warning: your collaboration feedback is low. Another low rating may lead to a ban.', '#safety'); commit('Warning sent'); };
-A.unban = el => { const u = S.user(el.dataset.id); confirmBox(`Lift ${u.name}’s ban?`, 'Only after a successful appeal. Their content becomes visible again.', 'Lift ban', () => { u.status = 'active'; u.banReason = ''; u.flagCleared = true; S.notify(u.id, 'Your appeal was accepted and your ban was lifted', '#safety'); commit('Ban lifted'); }); };
+F.review = (form, sub) => { const v = sub?.value || 'approved'; run('review', [form.dataset.id, v, form.note.value.trim()], v === 'approved' ? 'Post approved' : 'Post not approved', {form}); };
+A['ban-user'] = el => { const u = S.user(el.dataset.id); confirmBox(`Ban ${u.name}?`, 'Their average feedback is below 2.5 across three or more collaborations.', 'Ban', () => run('ban', [u.id, 'Average feedback below 2.5 across three or more collaborations.'], `${u.name} banned`), true); };
+A['clear-flag'] = el => run('clearFlag', [el.dataset.id], 'Warning sent');
+A.unban = el => { const u = S.user(el.dataset.id); confirmBox(`Lift ${u.name}’s ban?`, 'Only after a successful appeal. Their content becomes visible again.', 'Lift ban', () => run('unban', [u.id], 'Ban lifted')); };
 
 /* ---------- guardians ---------- */
-A['g-yes'] = el => { const g = S.db.guardian.find(x => x.id === el.dataset.id); S.resolveGuardian(g.id, true); if (g.kind === 'accept') joinIfProject(S.contrib(g.ref)); commit('Approved'); };
-A['g-no'] = el => { S.resolveGuardian(el.dataset.id, false); commit('Declined'); };
+A['g-yes'] = el => run('resolveGuardian', [el.dataset.id, true], 'Approved');
+A['g-no'] = el => run('resolveGuardian', [el.dataset.id, false], 'Declined');
 
 /* ---------- financers ---------- */
 A.interest = el => {
@@ -246,13 +240,10 @@ A.interest = el => {
       <label>Message<textarea name="message" required maxlength="800" placeholder="What you’d offer, what you’d expect back"></textarea></label>
       <div class="mfoot"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn bolt">Send offer</button></div></form>`);
   $('#xf', m).onsubmit = e => { e.preventDefault(); const fd = new FormData(e.target);
-    S.db.interests.unshift({id:S.uid('f'), financerId:me.id, ideaId, projectId, kind:fd.get('kind'), amount:fd.get('amount').trim(), message:fd.get('message').trim(), status:'pending', at:Date.now()});
-    const href = ideaId ? '#idea-' + ideaId : '#project-' + projectId;
-    S.notify(owner.id, `${me.name} offered ${fd.get('kind').toLowerCase()} on “${target.title}”`, href); if (owner.guardianId) S.notify(owner.guardianId, `${me.name} made an offer to ${owner.name}`, href);
-    closeModal(); commit('Offer sent'); };
+    run('interest', [{ideaId, projectId, kind:fd.get('kind'), amount:fd.get('amount').trim(), message:fd.get('message').trim()}], 'Offer sent', {form:e.target, close:true}); };
 };
-A['interest-yes'] = el => { const x = S.db.interests.find(y => y.id === el.dataset.id); x.status = 'accepted'; S.notify(x.financerId, `Your ${x.kind.toLowerCase()} offer was accepted`, x.ideaId ? '#idea-' + x.ideaId : '#project-' + x.projectId); commit('Offer accepted'); };
-A['interest-no'] = el => { const x = S.db.interests.find(y => y.id === el.dataset.id); x.status = 'declined'; S.notify(x.financerId, `Your ${x.kind.toLowerCase()} offer was declined`, '#financers'); commit('Offer declined'); };
+A['interest-yes'] = el => run('respondInterest', [el.dataset.id, true], 'Offer accepted');
+A['interest-no'] = el => run('respondInterest', [el.dataset.id, false], 'Offer declined');
 A.pitch = el => {
   const me = S.me(), fin = S.user(el.dataset.fin), call = fin.calls.find(c => c.id === el.dataset.call);
   const mine = S.db.ideas.filter(i => i.authorId === me.id && i.visibility !== 'private' && !i.review?.match(/pending|rejected/));
@@ -263,10 +254,7 @@ A.pitch = el => {
       <label>Why it fits<textarea name="message" required maxlength="800"></textarea></label>
       <div class="mfoot"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri">Send pitch</button></div></form>`);
   $('#pt', m).onsubmit = e => { e.preventDefault(); const fd = new FormData(e.target);
-    const p = {id:S.uid('t'), from:me.id, to:fin.id, ideaId:fd.get('idea'), callId:call.id, message:fd.get('message').trim(), at:Date.now()};
-    if (S.isMinor(me)) S.askGuardian(me, 'pitch', `Pitch “${S.idea(p.ideaId).title}” to ${fin.name}`, {data:p});
-    else { S.db.pitches.unshift(p); S.notify(fin.id, `New pitch from ${me.name}: “${S.idea(p.ideaId).title}”`, '#financers'); }
-    closeModal(); commit(S.isMinor(me) ? 'Sent to your guardian' : 'Pitch sent'); };
+    run('pitch', [{to:fin.id, ideaId:fd.get('idea'), callId:call.id, message:fd.get('message').trim()}], r => r === 'guardian' ? 'Sent to your guardian' : 'Pitch sent', {form:e.target, close:true}); };
 };
 A['new-call'] = () => callModal();
 function callModal() {
@@ -278,44 +266,38 @@ function callModal() {
       <div class="lbl">Fields<div class="pills">${S.DOMAINS.map(d => `<label class="pill"><input type="checkbox" name="domains" value="${d.id}" ${me.domains.includes(d.id) ? 'checked' : ''}>${esc(d.name)}</label>`).join('')}</div></div>
       <div class="mfoot"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri">Post call</button></div></form>`);
   $('#kf', m).onsubmit = e => { e.preventDefault(); const fd = new FormData(e.target);
-    me.calls.unshift({id:S.uid('k'), title:fd.get('title').trim(), detail:fd.get('detail').trim(), budget:fd.get('budget').trim(), deadline:fd.get('deadline'), domains:fd.getAll('domains')});
-    closeModal(); go('#financers'); commit('Call posted'); };
+    run('postCall', [{title:fd.get('title').trim(), detail:fd.get('detail').trim(), budget:fd.get('budget').trim(), deadline:fd.get('deadline'), domains:fd.getAll('domains')}], 'Call posted',
+      {form:e.target, close:true, then:() => go('#financers')}); };
 }
 
 /* ---------- projects ---------- */
-F.discuss = form => {
-  const me = S.me(), p = S.project(form.dataset.id), text = form.text.value.trim(); if (!text) return;
-  p.discussion.push({id:S.uid('d'), userId:me.id, text, at:Date.now()});
-  p.members.filter(x => x.userId !== me.id).forEach(x => S.notify(x.userId, `${me.name} posted in “${p.title}”`, '#project-' + p.id));
-  commit();
-};
+F.discuss = form => { const text = form.text.value.trim(); if (text) run('discuss', [form.dataset.id, text], null, {form}); };
 F.log = form => {
-  const me = S.me(), p = S.project(form.dataset.id), d = form.date.value, today = new Date().toLocaleDateString('en-CA');
-  p.log.push({id:S.uid('l'), type:form.type.value, by:me.id, text:form.text.value.trim(), at:!d || d === today ? Date.now() : new Date(d + 'T12:00:00').getTime()});
-  commit('Added to the work log');
+  const d = form.date.value, today = new Date().toLocaleDateString('en-CA');
+  run('log', [form.dataset.id, {type:form.type.value, text:form.text.value.trim(), at:!d || d === today ? Date.now() : new Date(d + 'T12:00:00').getTime()}], 'Added to the work log', {form});
 };
-const addFiles = (p, files) => {
-  const me = S.me(); let n = 0;
-  [...files].forEach(file => {
-    const rec = {id:S.uid('f'), name:file.name, size:file.size, type:file.type || 'application/octet-stream', by:me.id, at:Date.now()};
-    if (file.size <= 400000) { const r = new FileReader(); r.onload = () => { rec.data = r.result; p.files.push(rec); if (++n === files.length) commit(plural(n, 'file') + ' added'); }; r.readAsDataURL(file); }
-    else { p.files.push(rec); if (++n === files.length) commit(plural(n, 'file') + ' added'); }
-  });
+const addFiles = (p, files) => { files = [...files]; if (S.live) toast(`Uploading ${plural(files.length, 'file')}…`); run('addFiles', [p.id, files], n => plural(n, 'file') + ' added'); };
+const fileText = async src => {
+  if (!src.startsWith('data:')) return (await fetch(src)).text();
+  const raw = src.split(',')[1] || '';
+  return src.includes(';base64,') ? new TextDecoder().decode(Uint8Array.from(atob(raw), c => c.charCodeAt(0))) : decodeURIComponent(raw);
 };
-A['file-open'] = el => {
-  const f = S.project(el.dataset.p).files.find(x => x.id === el.dataset.id); if (!f?.data) return;
+A['file-open'] = async el => {
+  const p = S.project(el.dataset.p), f = p.files.find(x => x.id === el.dataset.id);
+  let src; try { src = await S.act('fileSrc', p.id, f.id); } catch (e) { return toast(S.errText(e)); }
+  if (!src) return;
   let view = `<p class="muted">No preview for this type of file.</p>`;
-  if (f.type.startsWith('image/')) view = `<img src="${esc(f.data)}" alt="${esc(f.name)}" style="border-radius:8px">`;
-  else if (f.type.startsWith('audio/')) view = `<audio controls src="${esc(f.data)}" style="width:100%"></audio>`;
-  else if (f.type.startsWith('video/')) view = `<video controls src="${esc(f.data)}" style="width:100%"></video>`;
+  if (f.type.startsWith('image/')) view = `<img src="${esc(src)}" alt="${esc(f.name)}" style="border-radius:8px">`;
+  else if (f.type.startsWith('audio/')) view = `<audio controls src="${esc(src)}" style="width:100%"></audio>`;
+  else if (f.type.startsWith('video/')) view = `<video controls src="${esc(src)}" style="width:100%"></video>`;
   else if (f.type.startsWith('text/') || /\.(md|txt|csv|json)$/i.test(f.name)) {
-    const raw = f.data.split(',')[1] || '';
-    let txt; try { txt = f.data.includes(';base64,') ? new TextDecoder().decode(Uint8Array.from(atob(raw), c => c.charCodeAt(0))) : decodeURIComponent(raw); } catch (e) { txt = ''; }
+    let txt; try { txt = await fileText(src); } catch (e) { txt = ''; }
     view = `<pre style="background:var(--panel);padding:14px;border-radius:8px;white-space:pre-wrap;max-height:60vh;overflow:auto">${esc(txt)}</pre>`;
   }
-  openModal(`${mhead(esc(f.name), `${esc(fsize(f.size))} · ${esc(S.user(f.by).name)} · ${esc(fmtDate(f.at))}`)}${view}`);
+  openModal(`${mhead(esc(f.name), `${esc(fsize(f.size))} · ${esc(S.user(f.by).name)} · ${esc(fmtDate(f.at))}`)}${view}
+    <div class="mfoot"><a class="btn pri" href="${esc(src)}" download="${esc(f.name)}" target="_blank" rel="noopener">Download</a></div>`);
 };
-A['file-del'] = el => { const p = S.project(el.dataset.p), f = p.files.find(x => x.id === el.dataset.id); confirmBox('Remove file?', `“${esc(f.name)}” will be removed for everyone.`, 'Remove', () => { p.files = p.files.filter(x => x !== f); commit('File removed'); }, true); };
+A['file-del'] = el => { const p = S.project(el.dataset.p), f = p.files.find(x => x.id === el.dataset.id); confirmBox('Remove file?', `“${esc(f.name)}” will be removed for everyone.`, 'Remove', () => run('delFile', [p.id, f.id], 'File removed'), true); };
 A['tool-add'] = el => {
   const p = S.project(el.dataset.id), doms = S.idea(p.ideaId)?.domains || [];
   const pref = doms.includes('software') || doms.includes('research') ? ['github', 'gitlab', 'overleaf'] : doms.includes('music') ? ['spotify', 'youtube', 'gdrive'] : ['gdrive', 'figma', 'notion'];
@@ -324,69 +306,56 @@ A['tool-add'] = el => {
     <form id="tf"><label>Tool<select name="tool" id="tt">${tools.map(t => `<option value="${t.id}">${t.name}</option>`).join('')}</select></label>
       <label>Link<input name="url" id="tu" type="url" required placeholder="${esc(tools[0].ph)}"></label>
       <label>Label <span class="hint">optional</span><input name="label" maxlength="60" placeholder="Main repository"></label>
-      <p class="small muted">The live product would connect through each service’s own sign-in and show activity here.</p>
+      ${S.live ? '' : '<p class="small muted">The live product would connect through each service’s own sign-in and show activity here.</p>'}
       <p class="err" id="terr" hidden></p>
       <div class="mfoot"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri">Connect</button></div></form>`);
   $('#tt', m).onchange = e => { $('#tu', m).placeholder = S.TOOLS.find(t => t.id === e.target.value).ph; };
   $('#tf', m).onsubmit = e => { e.preventDefault(); const fd = new FormData(e.target), url = fd.get('url').trim();
     if (!/^https:\/\/[^\s]+\.[^\s]+/.test(url)) { $('#terr', m).textContent = 'Use a full https:// link.'; $('#terr', m).hidden = false; return; }
-    p.tools.push({id:fd.get('tool'), url, label:fd.get('label').trim()}); closeModal(); commit('Tool connected'); };
+    run('addTool', [p.id, {id:fd.get('tool'), url, label:fd.get('label').trim()}], 'Tool connected', {form:e.target, err:$('#terr', m), close:true}); };
 };
-A['tool-del'] = el => { const p = S.project(el.dataset.p); confirmBox('Disconnect this tool?', 'The link is removed from the project. Nothing changes in the tool itself.', 'Disconnect', () => { p.tools.splice(+el.dataset.k, 1); commit('Tool disconnected'); }); };
+A['tool-del'] = el => confirmBox('Disconnect this tool?', 'The link is removed from the project. Nothing changes in the tool itself.', 'Disconnect', () => run('delTool', [el.dataset.p, +el.dataset.k], 'Tool disconnected'));
 
 const rateForm = (p, others) => others.map(u => `<fieldset><legend>${esc(u.name)}</legend>
   <div class="starpick" role="radiogroup" aria-label="Stars for ${esc(u.name)}">${[1, 2, 3, 4, 5].map(k => `<label class="${k <= 4 ? 'on' : ''}"><input type="radio" name="s_${u.id}" value="${k}" ${k === 4 ? 'checked' : ''} aria-label="${k} stars">${ic('star', 30)}</label>`).join('')}</div>
   <label>A sentence about working with them<input name="t_${u.id}" maxlength="200" placeholder="Reliable, generous with ideas…"></label></fieldset>`).join('');
 const bindStars = m => m.addEventListener('change', e => { const g = e.target.closest('.starpick'); if (!g) return; $$('label', g).forEach((l, k) => l.classList.toggle('on', k < +e.target.value)); });
-const saveRatings = (p, others, fd) => others.forEach(u => S.rate(S.me().id, u.id, p.id, +fd.get('s_' + u.id) || 4, (fd.get('t_' + u.id) || '').trim()));
+const ratingsFrom = (others, fd) => others.map(u => ({to:u.id, stars:+fd.get('s_' + u.id) || 4, text:(fd.get('t_' + u.id) || '').trim()}));
 A.complete = el => {
   const p = S.project(el.dataset.id), me = S.me(), others = p.members.map(x => S.user(x.userId)).filter(u => u.id !== me.id);
   const m = openModal(`${mhead('Mark the project complete', 'It goes into every member’s portfolio. Then rate the people you worked with; they’ll be asked to rate you too.')}
     <form id="cpf">${rateForm(p, others)}<div class="mfoot"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn bolt">Complete and send feedback</button></div></form>`, {onMount:bindStars});
-  $('#cpf', m).onsubmit = e => { e.preventDefault(); const fd = new FormData(e.target);
-    p.status = 'completed'; p.completedAt = Date.now();
-    p.log.push({id:S.uid('l'), type:'milestone', by:me.id, text:'Project completed.', at:Date.now()});
-    saveRatings(p, others, fd);
-    others.forEach(u => S.notify(u.id, `“${p.title}” is complete and in your portfolio. Rate your collaborators.`, '#project-' + p.id));
-    closeModal(); commit('Completed and added to portfolios'); };
+  $('#cpf', m).onsubmit = e => { e.preventDefault(); run('complete', [p.id, ratingsFrom(others, new FormData(e.target))], 'Completed and added to portfolios', {form:e.target, close:true}); };
 };
 A.rate = el => {
   const p = S.project(el.dataset.id), me = S.me(), done = S.db.ratings.filter(r => r.from === me.id && r.projectId === p.id).map(r => r.to);
   const others = p.members.map(x => S.user(x.userId)).filter(u => u.id !== me.id && !done.includes(u.id));
   const m = openModal(`${mhead('Rate your collaborators', 'Feedback is shown on their profile.')}<form id="rtf">${rateForm(p, others)}<div class="mfoot"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn bolt">Send feedback</button></div></form>`, {onMount:bindStars});
-  $('#rtf', m).onsubmit = e => { e.preventDefault(); saveRatings(p, others, new FormData(e.target)); closeModal(); commit('Feedback sent'); };
+  $('#rtf', m).onsubmit = e => { e.preventDefault(); run('rate', [p.id, ratingsFrom(others, new FormData(e.target))], 'Feedback sent', {form:e.target, close:true}); };
 };
 
 /* ---------- people ---------- */
 A.connect = el => {
-  const me = S.me(), u = S.user(el.dataset.id);
-  if (S.crossesAge(me, u)) {
-    const minor = S.isMinor(me) ? me : u, other = minor === me ? u : me;
-    S.askGuardian(minor, 'connect', `Connect ${minor.name} with ${other.name} (adult)`, {ref:other.id});
-    return commit(`Sent to ${S.user(minor.guardianId).name} for approval`);
-  }
-  S.connect(me.id, u.id); S.notify(u.id, `${me.name} added you to their network`, '#profile-' + me.id); commit(`${u.name} is in your network`);
+  const me = S.me(), u = S.user(el.dataset.id), g = S.user((S.isMinor(me) ? me : u).guardianId);
+  run('connect', [u.id], r => r === 'guardian' ? `Sent to ${g ? g.name : 'their guardian'} for approval` : `${u.name} is in your network`);
 };
+const privateContact = u => openModal(`${mhead('Contact details stay private')}<p>Adults can’t exchange contact details with supervised members. Work together in a project space, where ${esc(u.name)}’s guardian can read along.</p><div class="mfoot"><button class="btn pri" data-act="close">OK</button></div>`, {size:'sm'});
 A.share = el => {
   const me = S.me(), u = S.user(el.dataset.id);
-  if (S.isMinor(u) && !S.isMinor(me) && !S.isGuardianOf(me, u.id)) return openModal(`${mhead('Contact details stay private')}<p>Adults can’t exchange contact details with supervised members. Work together in a project space, where ${esc(u.name)}’s guardian can read along.</p><div class="mfoot"><button class="btn pri" data-act="close">OK</button></div>`, {size:'sm'});
-  if (S.isMinor(me) && !S.isMinor(u)) { S.askGuardian(me, 'share', `Share ${me.name}’s contact details with ${u.name} (adult)`, {ref:u.id}); return commit('Sent to your guardian for approval'); }
-  if (!S.db.shares.some(s => s.from === me.id && s.to === u.id)) S.db.shares.push({from:me.id, to:u.id, at:Date.now()});
-  S.notify(u.id, `${me.name} shared their contact details with you`, '#profile-' + me.id); commit(`Shared with ${u.name}`);
+  if (S.isMinor(u) && !S.isMinor(me) && !S.isGuardianOf(me, u.id)) return privateContact(u);
+  run('share', [u.id], r => r === 'blocked' ? (privateContact(u), '') : r === 'guardian' ? 'Sent to your guardian for approval' : `Shared with ${u.name}`);
 };
 A['social-add'] = () => {
   const me = S.me();
-  const m = openModal(`${mhead('Connect an account', S.isMinor(me) ? 'Your guardian approves each account. It stays hidden from adults unless you share it through your guardian.' : 'It shows on your profile. The live product verifies it through the service’s own sign-in.')}
+  const m = openModal(`${mhead('Connect an account', S.isMinor(me) ? 'Your guardian approves each account. It stays hidden from adults unless you share it through your guardian.' : 'It shows on your profile.' + (S.live ? '' : ' The live product verifies it through the service’s own sign-in.'))}
     <form id="sf"><label>Service<select name="net" id="sn">${S.SOCIALS.map(s => `<option value="${s.id}">${s.name}</option>`).join('')}</select></label>
       <label>Your handle<input name="handle" id="sh" required maxlength="80" placeholder="${esc(S.SOCIALS[0].ph)}"></label>
       <div class="mfoot"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri">${S.isMinor(me) ? 'Ask my guardian' : 'Connect'}</button></div></form>`, {size:'sm'});
   $('#sn', m).onchange = e => { $('#sh', m).placeholder = S.SOCIALS.find(s => s.id === e.target.value).ph; };
   $('#sf', m).onsubmit = e => { e.preventDefault(); const fd = new FormData(e.target), net = fd.get('net'), handle = fd.get('handle').trim(), name = S.SOCIALS.find(s => s.id === net).name;
-    if (S.isMinor(me)) S.askGuardian(me, 'social', `Connect ${name} (${handle}) to ${me.name}’s profile`, {data:{net, handle}});
-    else me.connections[net] = handle;
-    closeModal(); commit(S.isMinor(me) ? 'Sent to your guardian' : `${name} connected`); };
+    if (handle) run('addSocial', [net, handle], r => r === 'guardian' ? 'Sent to your guardian' : `${name} connected`, {form:e.target, close:true}); };
 };
-A['social-del'] = el => { delete S.me().connections[el.dataset.id]; commit('Disconnected'); };
+A['social-del'] = el => run('delSocial', [el.dataset.id], 'Disconnected');
 A['edit-profile'] = () => {
   const me = S.me();
   const m = openModal(`${mhead('Edit profile')}<form id="ef"><label>Name<input name="name" required maxlength="60" value="${esc(me.name)}"></label>
@@ -395,23 +364,27 @@ A['edit-profile'] = () => {
     <div class="lbl">Fields<div class="pills">${S.DOMAINS.map(d => `<label class="pill"><input type="checkbox" name="domains" value="${d.id}" ${me.domains.includes(d.id) ? 'checked' : ''}>${esc(d.name)}</label>`).join('')}</div></div>` : ''}
     <div class="mfoot"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri">Save</button></div></form>`);
   $('#ef', m).onsubmit = e => { e.preventDefault(); const fd = new FormData(e.target);
-    Object.assign(me, {name:fd.get('name').trim() || me.name, bio:fd.get('bio').trim(), location:fd.get('location').trim()});
-    if (fd.has('skills')) { me.skills = csv(fd.get('skills')); me.domains = fd.getAll('domains'); }
-    closeModal(); commit('Profile saved'); };
+    const o = {name:fd.get('name').trim() || me.name, bio:fd.get('bio').trim(), location:fd.get('location').trim()};
+    if (fd.has('skills')) Object.assign(o, {skills:csv(fd.get('skills')), domains:fd.getAll('domains')});
+    run('saveProfile', [o], 'Profile saved', {form:e.target, close:true}); };
 };
 
+/* ---------- accounts ---------- */
 A.signup = () => {
   ui.pop = null; renderTop(route());
+  const live = S.live;
   const m = openModal(`${mhead('Join storming', 'You must be 14 or older. Members aged 14 to 17 join with a parent or guardian.')}
-    <form id="jf" novalidate><div class="grid2"><label>Name<input name="name" required maxlength="60" autocomplete="name"></label><label>Handle<input name="handle" required maxlength="30" placeholder="no spaces"></label></div>
+    <form id="jf" novalidate>
+      ${live ? `<div class="grid2"><label>Email<input type="email" name="email" required autocomplete="email"></label><label>Password <span class="hint">8 or more characters</span><input type="password" name="password" required minlength="8" autocomplete="new-password"></label></div>` : ''}
+      <div class="grid2"><label>Name<input name="name" required maxlength="60" autocomplete="name"></label><label>Handle<input name="handle" required maxlength="30" placeholder="no spaces"></label></div>
       <label>Date of birth<input type="date" name="dob" id="dob" required max="${new Date().toLocaleDateString('en-CA')}"></label>
       <fieldset><legend>Account type</legend><div class="opts">
         <label class="opt"><input type="radio" name="role" value="creator" checked><span><b>Creator or collaborator</b><span class="hint">Share ideas, contribute, build projects</span></span></label>
         <label class="opt"><input type="radio" name="role" value="financer"><span><b>Financer</b><span class="hint">Production house, agency, NGO, company, law firm, label or fund. Run by someone 18 or older.</span></span></label>
-        <label class="opt"><input type="radio" name="role" value="guardian"><span><b>Parent or guardian</b><span class="hint">Supervise a member aged 14 to 17</span></span></label></div></fieldset>
+        <label class="opt"><input type="radio" name="role" value="guardian"><span><b>Parent or guardian</b><span class="hint">Supervise a member aged 14 to 17${live ? '. Use the email they gave when they joined.' : ''}</span></span></label></div></fieldset>
       <label id="fint" hidden>Organisation type<select name="finType">${S.FIN_TYPES.map(t => `<option>${t}</option>`).join('')}</select></label>
       <div id="minor" hidden class="stack" style="gap:10px"><div class="note warn">${ic('shield')}<span>You’ll have a supervised account. Your guardian confirms it and approves contact with adults. Your public posts are reviewed first.</span></div>
-        <label>Parent or guardian’s email<input type="email" name="gmail" placeholder="dana@example.com"><span class="hint">In this prototype, dana@example.com links to the sample guardian.</span></label></div>
+        <label>Parent or guardian’s email<input type="email" name="gmail" placeholder="${live ? 'parent@example.com' : 'dana@example.com'}"><span class="hint">${live ? 'Ask them to join storming as a parent or guardian with this email. Until they confirm your account you can keep private drafts.' : 'In this prototype, dana@example.com links to the sample guardian.'}</span></label></div>
       <div class="lbl">Fields you work in<div class="pills">${S.DOMAINS.map(d => `<label class="pill"><input type="checkbox" name="domains" value="${d.id}">${esc(d.name)}</label>`).join('')}</div></div>
       <label class="check"><input type="checkbox" name="rules" required> I agree to the <a href="#safety" data-act="close">community rules</a>, including the ban on copying ideas</label>
       <p class="err" id="jerr" hidden></p>
@@ -420,19 +393,41 @@ A.signup = () => {
   const age = () => { const v = form.dob.value; return v ? S.age({dob:v}) : null; };
   const sync = () => { const a = age(), r = form.role.value; $('#fint', m).hidden = r !== 'financer'; $('#minor', m).hidden = !(r === 'creator' && a !== null && a >= 14 && a < 18); };
   form.addEventListener('input', sync); form.addEventListener('change', sync);
-  form.onsubmit = e => {
+  form.onsubmit = async e => {
     e.preventDefault(); const fd = new FormData(form), err = $('#jerr', m), a = age(), role = fd.get('role');
     const fail = t => { err.textContent = t; err.hidden = false; };
-    if (!fd.get('name').trim() || !fd.get('handle').trim()) return fail('Add your name and a handle.');
+    const name = fd.get('name').trim(), handle = fd.get('handle').trim().replace(/\s+/g, '');
+    const minor = role === 'creator' && a !== null && a < 18, mail = (fd.get('gmail') || '').trim().toLowerCase();
+    if (live && !/^\S+@\S+\.\S+$/.test(fd.get('email').trim())) return fail('Add your email.');
+    if (live && fd.get('password').length < 8) return fail('Use a password of 8 or more characters.');
+    if (!name || !handle) return fail('Add your name and a handle.');
+    if (live && !/^[A-Za-z0-9_.]{2,30}$/.test(handle)) return fail('Handles use 2 to 30 letters, numbers, dots or underscores.');
     if (a === null) return fail('Add your date of birth.');
     if (a < 14) return fail('Storming is for people aged 14 and over.');
     if (role !== 'creator' && a < 18) return fail(role === 'financer' ? 'Financer accounts must be run by someone 18 or older.' : 'Guardians must be 18 or older.');
+    if (minor && !/^\S+@\S+\.\S+$/.test(mail)) return fail('Add your parent or guardian’s email.');
+    if (live && minor && mail === fd.get('email').trim().toLowerCase()) return fail('Use your parent or guardian’s own email, not yours.');
     if (!fd.get('rules')) return fail('Please agree to the community rules.');
-    const u = {id:S.uid('u'), name:fd.get('name').trim(), handle:fd.get('handle').trim().replace(/\s+/g, ''), role, dob:fd.get('dob'), domains:fd.getAll('domains'), skills:[], bio:'', location:'', connections:{}, network:[], status:'active', calls:[], warnings:0, joinedAt:Date.now()};
+
+    if (live) {
+      const email = fd.get('email').trim();
+      busy(form, true);
+      try {
+        if (!await Cloud.handleFree(handle)) { busy(form, false); return fail('That handle is taken. Try another.'); }
+        const inNow = await Cloud.signUp(email, fd.get('password'), {name, handle, role, dob:fd.get('dob'), domains:fd.getAll('domains'),
+          fin_type:role === 'financer' ? fd.get('finType') : null, guardian_email:minor ? mail : null});
+        closeModal();
+        if (inNow) { go('#feed'); toast(`Welcome, ${name.split(' ')[0]}`); }
+        else openModal(`${mhead('Check your email')}<p>We sent a link to <b>${esc(email)}</b>. Open it to finish joining.</p>
+          ${minor ? `<p>Then ask your parent or guardian to join storming as a guardian with <b>${esc(mail)}</b>. They confirm your account.</p>` : ''}
+          <div class="mfoot"><button class="btn pri" data-act="close">OK</button></div>`, {size:'sm'});
+      } catch (x) { busy(form, false); fail(S.errText(x)); }
+      return;
+    }
+
+    const u = {id:S.uid('u'), name, handle, role, dob:fd.get('dob'), domains:fd.getAll('domains'), skills:[], bio:'', location:'', connections:{}, network:[], status:'active', calls:[], warnings:0, joinedAt:Date.now()};
     if (role === 'financer') u.finType = fd.get('finType');
-    if (role === 'creator' && a < 18) {
-      const mail = (fd.get('gmail') || '').trim().toLowerCase();
-      if (!/^\S+@\S+\.\S+$/.test(mail)) return fail('Add your parent or guardian’s email.');
+    if (minor) {
       let g = S.db.users.find(x => x.role === 'guardian' && (x.email || '').toLowerCase() === mail);
       if (!g) { g = {id:S.uid('u'), name:'Guardian of ' + u.name, handle:'guardian' + Math.random().toString(36).slice(2, 6), role:'guardian', email:mail, domains:[], skills:[], connections:{}, network:[], status:'active', calls:[], warnings:0, joinedAt:Date.now(), bio:'Invited by email.'}; S.db.users.push(g); }
       u.guardianId = g.id; u.supervision = 'pending'; S.db.users.push(u); g.network.push(u.id); u.network.push(g.id);
@@ -441,3 +436,45 @@ A.signup = () => {
     S.db.meId = u.id; closeModal(); S.save(); go('#profile-' + u.id); toast(`Welcome, ${u.name.split(' ')[0]}`);
   };
 };
+
+A.signin = () => {
+  ui.pop = null; renderTop(route());
+  const m = openModal(`${mhead('Sign in')}
+    <form id="sif" novalidate><label>Email<input type="email" name="email" required autocomplete="email"></label>
+      <label>Password<input type="password" name="password" required autocomplete="current-password"></label>
+      <p class="err" id="sierr" hidden></p>
+      <div class="row between small"><button type="button" class="linkbtn" id="forgot">Forgot your password?</button><span>New here? <button type="button" class="linkbtn" data-act="signup">Join storming</button></span></div>
+      <div class="mfoot"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri">Sign in</button></div></form>`, {size:'sm'});
+  const form = $('#sif', m), err = $('#sierr', m), fail = t => { err.textContent = t; err.hidden = false; };
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const email = form.email.value.trim(), pw = form.password.value;
+    if (!email || !pw) return fail('Add your email and password.');
+    busy(form, true);
+    try { await Cloud.signIn(email, pw); closeModal(); toast('Signed in'); }
+    catch (x) { busy(form, false); fail(S.errText(x)); }
+  };
+  $('#forgot', m).onclick = async () => {
+    const email = form.email.value.trim();
+    if (!/^\S+@\S+\.\S+$/.test(email)) return fail('Type your email above first.');
+    try { await Cloud.resetPassword(email); closeModal(); toast('If that email has an account, a reset link is on its way.'); }
+    catch (x) { fail(S.errText(x)); }
+  };
+};
+A.signout = () => { ui.pop = null; Cloud.signOut().then(() => { go('#feed'); toast('Signed out'); }).catch(e => toast(S.errText(e))); };
+
+/* opened by cloud.js when someone arrives from a password-reset email */
+function newPasswordModal() {
+  const m = openModal(`${mhead('Choose a new password')}
+    <form id="npf" novalidate><label>New password <span class="hint">8 or more characters</span><input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
+      <p class="err" id="nperr" hidden></p>
+      <div class="mfoot"><button class="btn pri">Save password</button></div></form>`, {size:'sm'});
+  const form = $('#npf', m), err = $('#nperr', m);
+  form.onsubmit = async e => {
+    e.preventDefault();
+    if (form.password.value.length < 8) { err.textContent = 'Use 8 or more characters.'; err.hidden = false; return; }
+    busy(form, true);
+    try { await Cloud.setPassword(form.password.value); closeModal(); toast('Password saved'); }
+    catch (x) { busy(form, false); err.textContent = S.errText(x); err.hidden = false; }
+  };
+}

@@ -7,7 +7,8 @@ function render() {
   if (r !== lastRoute && r.startsWith('project-')) ui.ptab = 'discussion';
   renderTop(r);
   let html;
-  if (me.status === 'banned') html = bannedView(me);
+  if (!me) html = r === 'licensing' && Cloud.ready ? licensingView() : welcomeView();
+  else if (me.status === 'banned') html = bannedView(me);
   else if (r.startsWith('idea-')) html = ideaView(r.slice(5));
   else if (r === 'projects') html = projectsView();
   else if (r.startsWith('project-')) html = projectView(r.slice(8));
@@ -20,6 +21,21 @@ function render() {
   main.innerHTML = html;
   if (r !== lastRoute) { window.scrollTo(0, 0); if (lastRoute !== null) main.focus({preventScroll:true}); lastRoute = r; }
   bindView();
+}
+
+/* Redraw after a live update without losing what someone is typing on the page. */
+function softRender() {
+  const act = document.activeElement, actId = act && act.id;
+  const keep = $$('#main form[data-form] [name]').map(el => ({form:el.form.dataset.form, id:el.form.dataset.id || '', name:el.name, value:el.value,
+    focus:el === act, a:el.selectionStart, b:el.selectionEnd}));
+  render();
+  keep.forEach(k => {
+    const el = $(`#main form[data-form="${k.form}"]${k.id ? `[data-id="${k.id}"]` : ''} [name="${k.name}"]`);
+    if (!el || el.type === 'radio' || el.type === 'checkbox') return;
+    el.value = k.value;
+    if (k.focus) { el.focus({preventScroll:true}); try { el.setSelectionRange(k.a, k.b); } catch (e) {} }
+  });
+  if (actId && !keep.some(k => k.focus)) { const el = document.getElementById(actId); if (el && el !== document.activeElement && !$('#ov')) el.focus({preventScroll:true}); }
 }
 
 function bindView() {
@@ -58,5 +74,14 @@ document.addEventListener('keydown', e => {
 });
 window.addEventListener('hashchange', () => { ui.pop = null; closeModal(); render(); });
 
-S.load();
-render();
+/* Live when config.js names a Supabase project; ?demo keeps the sample-people demo. */
+S.live = Cloud.configured && !new URLSearchParams(location.search).has('demo');
+const foot = $('#foot-note');
+if (S.live) {
+  foot.textContent = 'Storming. Ideas are shared only with the people you choose.';
+  S.db = S.empty(); render();
+  Cloud.init().catch(e => { Cloud.failed = S.errText(e); Cloud.ready = true; render(); });
+} else {
+  if (Cloud.configured) foot.innerHTML = 'Demo with sample people. Everything you add stays in this browser. <a href="./">Go to the live site</a>';
+  S.load(); render();
+}

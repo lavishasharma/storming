@@ -6,23 +6,34 @@ const HINTS = {u1:'Creator with an active project', u2:'Creator who reported a c
   u6:'Production house', u7:'NGO', u11:'Moderator with a review queue', u12:'Reported for copying an idea', u9:'Banned account', u13:'Costume designer', u4:'IP lawyer', u14:'Theatre director'};
 const ORDER = ['u1', 'u2', 'u3', 'u5', 'u10', 'u6', 'u7', 'u11', 'u12', 'u9'];
 
-const roleLine = u => HINTS[u.id] || (u.role === 'financer' ? u.finType : u.role === 'guardian' ? 'Guardian' : u.role === 'moderator' ? 'Moderator' : S.isMinor(u) ? `${S.age(u)}, supervised account` : 'Creator');
+const roleLine = u => (!S.live && HINTS[u.id]) || (u.role === 'financer' ? u.finType : u.role === 'guardian' ? 'Guardian' : u.role === 'moderator' ? 'Moderator'
+  : S.isMinor(u) ? (S.age(u) !== null ? `${S.age(u)}, supervised account` : 'Supervised account') : 'Creator');
 const gone = msg => `<div class="wrap"><div class="empty" style="margin-top:24px"><b style="color:var(--ink)">${esc(msg)}</b><a class="btn" href="#feed">Back to ideas</a></div></div>`;
 
 function renderTop(route) {
   const me = S.me();
-  const unread = S.db.notes.filter(n => n.to === me.id && !n.read).length;
   const cur = route.startsWith('idea-') ? 'feed' : route.startsWith('project') ? 'projects' : route;
+  const head = `<a class="logo" href="#feed" aria-label="storming home">${ic('bolt', 24)}Storming</a>`;
+  if (!me) {
+    $('#top').innerHTML = `<div class="top-in">${head}<span></span>
+      ${S.live && Cloud.ready ? `<div class="tools"><button class="btn sm" data-act="signin">Sign in</button><button class="btn sm bolt" data-act="signup">Join</button></div>` : ''}</div>`;
+    return;
+  }
+  const unread = S.db.notes.filter(n => n.to === me.id && !n.read).length;
   const people = [...ORDER.map(S.user), ...S.db.users.filter(u => !ORDER.includes(u.id))].filter(Boolean);
   $('#top').innerHTML = `<div class="top-in">
-    <a class="logo" href="#feed" aria-label="storming home">${ic('bolt', 24)}Storming</a>
+    ${head}
     <nav class="nav" aria-label="Main">${NAV.map(([h, l]) => `<a href="#${h}" ${cur === h ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav>
     <div class="tools">
       <div class="anchor"><button class="ibtn" data-act="pop" data-p="bell" aria-label="Notifications, ${unread} unread" aria-expanded="${ui.pop === 'bell'}">${ic('bell')}${unread ? `<span class="dot">${unread}</span>` : ''}</button>
       ${ui.pop === 'bell' ? `<div class="pop" role="menu"><div class="row between" style="padding:4px 6px"><h4 style="margin:4px">Notifications</h4>${unread ? '<button class="btn ghost sm" data-act="read-all">Mark all read</button>' : ''}</div>
         ${S.db.notes.filter(n => n.to === me.id).slice(0, 25).map(n => `<a class="pitem ${n.read ? '' : 'unread'}" href="${esc(n.href || '#feed')}" data-act="note" data-id="${esc(n.id)}"><span>${esc(n.text)}<small>${esc(rel(n.at))}</small></span></a>`).join('') || '<p class="muted" style="padding:10px">Nothing yet.</p>'}</div>` : ''}</div>
-      <div class="anchor"><button class="who" data-act="pop" data-p="who" aria-expanded="${ui.pop === 'who'}" aria-label="Switch account, viewing as ${esc(me.name)}">${av(me, 'sm')}<span class="n">${esc(me.name)}</span>${ic('chev', 16)}</button>
-      ${ui.pop === 'who' ? `<div class="pop" role="menu"><h4>Try storming as</h4>
+      <div class="anchor"><button class="who" data-act="pop" data-p="who" aria-expanded="${ui.pop === 'who'}" aria-label="${S.live ? 'Account menu' : 'Switch account'}, ${S.live ? 'signed in' : 'viewing'} as ${esc(me.name)}">${av(me, 'sm')}<span class="n">${esc(me.name)}</span>${ic('chev', 16)}</button>
+      ${ui.pop === 'who' && S.live ? `<div class="pop" role="menu"><h4>${esc(me.name)}<small class="muted" style="display:block;font-weight:400;text-transform:none;letter-spacing:0">${esc(Cloud.email)}</small></h4>
+        <a class="pitem" href="#profile-${me.id}" data-act="close-pop">${ic('users')}<span>My profile</span></a>
+        <a class="pitem" href="#safety" data-act="close-pop">${ic('shield')}<span>Trust & safety</span></a>
+        <hr><button class="pitem" data-act="signout">${ic('out')}<span>Sign out</span></button></div>` : ''}
+      ${ui.pop === 'who' && !S.live ? `<div class="pop" role="menu"><h4>Try storming as</h4>
         ${people.map(u => `<button class="pitem" data-act="persona" data-id="${u.id}" ${u.id === me.id ? 'aria-current="true"' : ''}>${av(u, 'sm')}<span>${esc(u.name)}<small>${esc(roleLine(u))}</small></span></button>`).join('')}
         <hr><button class="pitem" data-act="signup">${ic('plus')}<span>Join storming<small>Create a new account</small></span></button>
         <a class="pitem" href="#profile-${me.id}" data-act="close-pop">${ic('users')}<span>My profile</span></a>
@@ -79,6 +90,7 @@ function feedView() {
       <aside class="stack">
         <div class="panel">
           <div class="row">${av(me)}<div><b>${esc(me.name)}</b><div class="small muted">${esc(roleLine(me))}</div></div></div>
+          ${S.live && S.isMinor(me) && me.supervision !== 'confirmed' ? `<div class="note warn">${ic('clock')}<span>${g ? `${esc(g.name)} hasn’t confirmed your account yet.` : `Your guardian hasn’t joined yet. Ask them to join storming as a parent or guardian${me.guardianEmail ? ` with ${esc(me.guardianEmail)}` : ''}.`} Until then you can keep private drafts, but you can’t post publicly, comment or contribute.</span></div>` : ''}
           ${g ? `<div class="note warn">${ic('shield')}<span>Your account is supervised by <a href="#profile-${g.id}">${esc(g.name)}</a>. Contributions to adults’ ideas, sharing contacts and new connections go to them first.</span></div>` : ''}
           ${fin ? `<p class="small">Back ideas and projects with grants, deals or pro bono help. Creators see your offers on their idea or project.</p>` : ''}
           ${me.role === 'guardian' ? `<a class="btn wide" href="#safety">Review requests (${S.db.guardian.filter(x => x.guardianId === me.id && x.status === 'pending').length})</a>` : ''}
@@ -233,9 +245,9 @@ function projectView(id) {
   let body = '';
   if (ui.ptab === 'discussion') body = `${p.discussion.map(d => { const u = S.user(d.userId); return `<div class="msg ${d.userId === me.id ? 'mine' : ''}">${av(u, 'sm')}<div class="b"><div class="row between">${nlink(u)}<span class="muted">${esc(rel(d.at))}</span></div><p>${esc(d.text)}</p></div></div>`; }).join('') || '<p class="muted">No messages yet.</p>'}
     ${canPost ? `<form data-form="discuss" data-id="${p.id}" style="gap:10px"><label><span class="sr">Message</span><textarea name="text" required maxlength="2000" placeholder="Write to the team" style="min-height:76px"></textarea></label><div><button class="btn pri">Send to team</button></div></form>` : `<p class="small muted">Only members can post. ${p.visibility === 'public' ? 'Anyone can read a public project.' : ''}</p>`}`;
-  if (ui.ptab === 'files') body = `${canPost ? `<label class="drop" id="drop">${ic('file', 26)}<b style="color:var(--ink)">Drop files or choose them</b><span class="small">Files up to 400 KB are stored here. Bigger files are logged by name and size; keep the file itself in a connected tool.</span><input type="file" id="fileup" multiple class="sr"></label>` : ''}
-    ${p.files.length ? `<ul class="list">${p.files.slice().sort((a, b) => b.at - a.at).map(f => `<li><div class="prow"><span class="ficon">${esc((f.name.split('.').pop() || 'file').slice(0, 4).toUpperCase())}</span><div><b style="overflow-wrap:anywhere">${esc(f.name)}</b><div class="small muted">${esc(fsize(f.size))} · ${esc(S.user(f.by).name)} · ${esc(rel(f.at))}${f.data ? '' : ' · record only'}</div></div>
-      <div class="row">${f.data ? `<button class="btn sm" data-act="file-open" data-p="${p.id}" data-id="${f.id}">Open</button>` : ''}${(f.by === me.id || owner) && active ? `<button class="btn sm ghost" data-act="file-del" data-p="${p.id}" data-id="${f.id}" aria-label="Remove ${esc(f.name)}">${ic('x', 16)}</button>` : ''}</div></div></li>`).join('')}</ul>` : '<p class="muted">No files yet.</p>'}`;
+  if (ui.ptab === 'files') body = `${canPost && active ? `<label class="drop" id="drop">${ic('file', 26)}<b style="color:var(--ink)">Drop files or choose them</b><span class="small">${S.live ? 'Files up to 10 MB each. Only people who can see this project can open them. Keep bigger files in a connected tool.' : 'Files up to 400 KB are stored here. Bigger files are logged by name and size; keep the file itself in a connected tool.'}</span><input type="file" id="fileup" multiple class="sr"></label>` : ''}
+    ${p.files.length ? `<ul class="list">${p.files.slice().sort((a, b) => b.at - a.at).map(f => `<li><div class="prow"><span class="ficon">${esc((f.name.split('.').pop() || 'file').slice(0, 4).toUpperCase())}</span><div><b style="overflow-wrap:anywhere">${esc(f.name)}</b><div class="small muted">${esc(fsize(f.size))} · ${esc(S.user(f.by).name)} · ${esc(rel(f.at))}${f.data || f.path ? '' : ' · record only'}</div></div>
+      <div class="row">${f.data || f.path ? `<button class="btn sm" data-act="file-open" data-p="${p.id}" data-id="${f.id}">Open</button>` : ''}${(f.by === me.id || owner) && active ? `<button class="btn sm ghost" data-act="file-del" data-p="${p.id}" data-id="${f.id}" aria-label="Remove ${esc(f.name)}">${ic('x', 16)}</button>` : ''}</div></div></li>`).join('')}</ul>` : '<p class="muted">No files yet.</p>'}`;
   if (ui.ptab === 'log') body = `${canPost && active ? `<form data-form="log" data-id="${p.id}" style="gap:10px"><div class="grid2"><label>Type<select name="type"><option value="update">Progress update</option><option value="in-person">In-person session</option><option value="milestone">Milestone</option></select></label><label>When<input type="date" name="date" value="${new Date().toLocaleDateString('en-CA')}"></label></div>
       <label>What happened<textarea name="text" required maxlength="1500" placeholder="Met at the studio, recorded three takes of the motif…" style="min-height:76px"></textarea></label><div><button class="btn pri">Add to log</button></div></form>` : ''}
     <ol class="tl">${p.log.slice().sort((a, b) => b.at - a.at).map(l => `<li class="${l.type === 'in-person' ? 'ip' : ''}"><time>${esc(fmtDate(l.at))} · ${l.type === 'in-person' ? 'In person' : l.type === 'milestone' ? 'Milestone' : 'Update'} · ${esc(S.user(l.by).name)}</time>${esc(l.text)}</li>`).join('')}</ol>`;
@@ -244,7 +256,7 @@ function projectView(id) {
     <dl class="kv"><dt>Ownership</dt><dd>${esc(S.OWNERSHIP[p.ownership].name)}</dd><dt>License</dt><dd>${esc(S.LICENSES[p.license].name)}</dd><dt>Started</dt><dd>${esc(fmtDate(p.createdAt))}</dd>${p.completedAt ? `<dt>Completed</dt><dd>${esc(fmtDate(p.completedAt))}</dd>` : ''}</dl>
     ${idea && idea.form.terms ? `<div class="panel tint"><b>Terms everyone agreed to</b><p class="small">${esc(idea.form.terms)}</p></div>` : ''}`;
   if (ui.ptab === 'tools') body = `${p.tools.length ? `<ul class="list">${p.tools.map((t, k) => { const d = S.TOOLS.find(x => x.id === t.id) || S.TOOLS[S.TOOLS.length - 1]; return `<li><div class="prow"><span class="ficon">${ic('link')}</span><div><b>${esc(t.label || d.name)}</b><div class="small muted">${esc(d.name)} · <a href="${esc(t.url)}" target="_blank" rel="noopener noreferrer" style="overflow-wrap:anywhere">${esc(t.url)}</a></div></div>${member && active ? `<button class="btn sm ghost" data-act="tool-del" data-p="${p.id}" data-k="${k}" aria-label="Disconnect">${ic('x', 16)}</button>` : '<span></span>'}</div></li>`; }).join('')}</ul>` : '<p class="muted">No tools connected yet.</p>'}
-    ${member && active ? `<div><button class="btn" data-act="tool-add" data-id="${p.id}">${ic('plus', 16)} Connect a tool</button></div><p class="small muted">Link the place the real work happens: a repository, a Figma file, a shared drive, a Discord server. This prototype stores links; the live product would connect over each service’s sign-in.</p>` : ''}`;
+    ${member && active ? `<div><button class="btn" data-act="tool-add" data-id="${p.id}">${ic('plus', 16)} Connect a tool</button></div><p class="small muted">Link the place the real work happens: a repository, a Figma file, a shared drive, a Discord server.${S.live ? '' : ' This prototype stores links; the live product would connect over each service’s sign-in.'}</p>` : ''}`;
   if (ui.ptab === 'funding') body = `${interests.length ? `<ul class="list">${interests.map(x => interestItem(x, owner)).join('')}</ul>` : '<p class="muted">No offers yet.</p>'}
     ${S.isFin(me) && active ? `<div><button class="btn bolt" data-act="interest" data-project="${p.id}">${ic('coin', 16)} Offer backing</button></div>` : ''}`;
   return `<section class="band pad"><div class="band-in">
@@ -314,7 +326,7 @@ const callRow = (c, f) => `<article class="panel"><div class="row between"><span
   ${S.me().role === 'creator' && S.me().id !== f.id ? `<button class="btn pri sm" data-act="pitch" data-fin="${f.id}" data-call="${c.id}">Pitch an idea</button>` : ''}</div></article>`;
 const pitchList = f => {
   const ps = S.db.pitches.filter(p => p.to === f.id);
-  return ps.length ? `<ul class="list">${ps.map(p => { const i = S.idea(p.ideaId), c = f.calls.find(k => k.id === p.callId); return `<li><div class="row between">${ulink(S.user(p.from))}<span class="small muted">${esc(rel(p.at))}</span></div><b><a href="#idea-${i.id}">${esc(i.title)}</a></b>${c ? `<span class="small muted">For “${esc(c.title)}”</span>` : ''}<p class="small">${esc(p.message)}</p></li>`; }).join('')}</ul>` : '<p class="muted">No pitches yet.</p>';
+  return ps.length ? `<ul class="list">${ps.map(p => { const i = S.idea(p.ideaId), c = f.calls.find(k => k.id === p.callId); return `<li><div class="row between">${ulink(S.user(p.from))}<span class="small muted">${esc(rel(p.at))}</span></div><b>${i ? `<a href="#idea-${i.id}">${esc(i.title)}</a>` : 'An idea shared with their network only'}</b>${c ? `<span class="small muted">For “${esc(c.title)}”</span>` : ''}<p class="small">${esc(p.message)}</p></li>`; }).join('')}</ul>` : '<p class="muted">No pitches yet.</p>';
 };
 function financersView() {
   const me = S.me();
@@ -382,7 +394,7 @@ function reportCard(r, open) {
   const sim = i && o ? S.similarity(i, o) : null, rep = S.rep(t.id);
   const side = (x, label) => x ? `<div><span class="small muted">${label}</span><b><a href="#idea-${x.id}">${esc(x.title)}</a></b><span class="small">${esc(S.user(x.authorId).name)} · filed ${esc(fmtTime(x.createdAt))}</span><span class="fp small">${esc(x.fp)}</span><p class="small">${esc(x.summary)}</p></div>` : '';
   return `<article class="panel"><div class="row between"><b>${esc(S.REPORT_REASONS[r.reason])}</b><span class="small muted">${esc(rel(r.at))}</span></div>
-    <p class="small">${ulink(by)} reported ${ulink(t, 'sm', true)}${rep.n ? ` · feedback ${rep.avg.toFixed(1)} from ${rep.n}` : ''}</p>
+    <p class="small">${by ? ulink(by) : 'Idea ID (automatic)'} reported ${ulink(t, 'sm', true)}${rep.n ? ` · feedback ${rep.avg.toFixed(1)} from ${rep.n}` : ''}</p>
     ${r.details ? `<p>“${esc(r.details)}”</p>` : ''}
     ${o || i ? `<div class="cmp">${side(o, 'Original')}${side(i, 'Reported')}</div>` : ''}
     ${sim != null ? `<div class="simbar"><span class="small">Concept overlap</span>${meter(sim * 100)}<span>${Math.round(sim * 100)}%</span></div>${o && i ? `<p class="small muted">The original was filed ${esc(String(Math.round((i.createdAt - o.createdAt) / 864e5)))} days before the reported idea.</p>` : ''}` : ''}
@@ -444,5 +456,19 @@ function safetyView() {
 function bannedView(me) {
   return `<section class="band pad"><div class="band-in"><span class="badge ban" style="justify-self:start">Banned</span><h1>This account is banned</h1>
     <p class="lead">${esc(me.banReason || '')}</p><p>Banned ${me.bannedAt ? esc(fmtDate(me.bannedAt)) : ''}. You can appeal once, within 30 days, with evidence such as your own dated drafts.</p>
-    <div><button class="btn" data-act="pop" data-p="who">Switch account</button></div></div></section>`;
+    <div>${S.live ? '<button class="btn" data-act="signout">Sign out</button>' : '<button class="btn" data-act="pop" data-p="who">Switch account</button>'}</div></div></section>`;
+}
+
+/* ---------- live mode: before sign-in ---------- */
+function welcomeView() {
+  if (!Cloud.ready) return `<div class="wrap"><p class="muted" style="margin-top:24px">Connecting to storming&hellip;</p></div>`;
+  if (Cloud.failed) return `<div class="wrap"><div class="empty" style="margin-top:24px"><b style="color:var(--ink)">${esc(Cloud.failed)}</b><button class="btn" onclick="location.reload()">Try again</button></div></div>`;
+  return `<section class="band"><div class="band-in"><h1>Storm ideas together</h1>
+      <p class="lead">Share an idea with everyone, your network or a few people. Collaborators answer your compatibility form, you accept the best, and the idea becomes a project with discussions, files and funding. For music, film, shows, plays, scripts, fashion, art, software, research, social work, business and law.</p>
+      <div class="row"><button class="btn bolt" data-act="signup">Join storming</button><button class="btn" data-act="signin">Sign in</button></div></div></section>
+    <div class="wrap stack" style="gap:28px"><div class="grid3">
+      <div class="panel"><h3>${ic('fp')} Filed and fingerprinted</h3><p class="small">Every idea gets a server timestamp and a fingerprint. Idea ID flags later look-alikes, and confirmed copying is a permanent ban.</p></div>
+      <div class="panel"><h3>${ic('hand')} Collaboration, not freelancing</h3><p class="small">People contribute to ideas on terms the creator sets: credit, a split, revenue share or equal ownership. Financers back projects; they don’t hire.</p></div>
+      <div class="panel"><h3>${ic('shield')} Safe from age 14</h3><p class="small">Members aged 14 to 17 join with a parent or guardian, who approves contact with adults. Their public posts are reviewed first.</p></div></div>
+      <p class="small muted">Want to look around first? <a href="?demo#feed">Try the demo with sample people</a>. Nothing you do there is shared. <a href="#licensing">How licensing works</a>.</p></div>`;
 }

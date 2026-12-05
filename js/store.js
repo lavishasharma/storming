@@ -1,6 +1,8 @@
-/* storming: data layer and platform rules.
-   Everything is kept in this browser (localStorage). Each S.* mutation maps to a
-   future API endpoint, so a real backend can replace this file without touching the views. */
+/* storming: data cache and platform rules.
+   S.db holds what this browser can see. In demo mode it is the sample data in localStorage;
+   in live mode cloud.js fills it from the database. Every change goes through S.act, which
+   runs the demo version (data.js) or the live one (cloud.js). The database enforces the
+   same rules on its own, so these checks only decide what to show. */
 {
 const S = window.S = {};
 const DAY = 864e5, HR = 36e5;
@@ -319,6 +321,24 @@ S.load = () => {
 S.save = () => { try { localStorage.setItem(KEY, JSON.stringify(S.db)); return true; } catch (e) { return false; } };
 S.reset = () => { S.db = seed(); S.save(); };
 S.uid = p => p + Date.now().toString(36).slice(-5) + Math.random().toString(36).slice(2, 5);
+S.empty = () => ({v:1, meId:null, users:[], ideas:[], contributions:[], comments:[], projects:[], ratings:[], reports:[], guardian:[], interests:[], notes:[], pitches:[], shares:[]});
+S.blankForm = () => ({skills:[], hours:3, mode:'remote', location:'', ownership:'credit', share:10, nda:false, minors:false, terms:'', questions:[]});
+
+/* ---------- one entry point for every change ---------- */
+S.live = false;
+S.act = (name, ...args) => Promise.resolve().then(() => (S.live ? Cloud : Demo)[name](...args));
+S.errText = e => {
+  const m = String((e && (e.message || e.error_description || e.msg)) || e || '');
+  if (/Failed to fetch|NetworkError|Load failed|fetch the Supabase/i.test(m)) return 'Couldn’t reach Storming. Check your connection and try again.';
+  if (/Database error saving new user/i.test(m)) return 'We couldn’t create that account. The handle may be taken; try another.';
+  if (/Invalid login credentials/i.test(m)) return 'That email and password don’t match an account.';
+  if (/Email not confirmed/i.test(m)) return 'Confirm your email first: open the link we sent you.';
+  if (/row-level security|permission denied/i.test(m)) return 'You can’t do that here.';
+  if (/duplicate key/i.test(m)) return 'That’s already been done.';
+  if (/violates check constraint/i.test(m)) return 'Something in the form isn’t allowed. Check it and try again.';
+  if (/JWT|refresh token/i.test(m)) return 'Your session expired. Sign in again.';
+  return m || 'Something went wrong.';
+};
 
 /* ---------- lookups ---------- */
 S.user = id => S.db.users.find(u => u.id === id);
@@ -334,7 +354,8 @@ S.age = u => {
   if (m < 0 || (m === 0 && n.getDate() < d.getDate())) a--;
   return a;
 };
-S.isMinor = u => !!u && u.role === 'creator' && S.age(u) !== null && S.age(u) < 18;
+/* live profiles carry a `minor` flag; birth dates stay private */
+S.isMinor = u => !!u && u.role === 'creator' && ('minor' in u ? !!u.minor : S.age(u) !== null && S.age(u) < 18);
 S.isMod = u => !!u && u.role === 'moderator';
 S.isFin = u => !!u && u.role === 'financer';
 S.isGuardianOf = (g, minorId) => !!g && S.user(minorId)?.guardianId === g.id;
