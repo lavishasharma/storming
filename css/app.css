@@ -38,6 +38,8 @@
 :root[data-theme=light]{color-scheme:light}
 :root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+/* display rules below (label, .stack, .lbl…) would otherwise un-hide elements marked hidden */
+[hidden]{display:none !important}
 html{scroll-padding-top:80px}
 body{margin:0;background:var(--grain),var(--bg);color:var(--ink);font:16px/1.6 "Bitter",Georgia,"Times New Roman",serif;overflow-x:clip}
 h1,h2,h3{font-family:var(--disp);font-weight:400;letter-spacing:.005em;line-height:1.1;margin:0;text-wrap:balance}
