@@ -137,6 +137,10 @@ function ideaModal(i) {
   });
 }
 
+/* where a supervised member's request went: their guardian, or a queue until the guardian joins */
+const toGuardian = (then = '') => { const me = S.me(), g = me.guardianId && S.user(me.guardianId);
+  return (g ? `Sent to ${g.name} for approval` : 'Saved for your guardian. They’ll see it when they join') + then; };
+
 A.contribute = el => contributeModal(S.idea(el.dataset.id));
 function contributeModal(i) {
   const me = S.me(), f = i.form, a = S.user(i.authorId), needG = S.isMinor(me) && !S.isMinor(a);
@@ -174,10 +178,10 @@ function contributeModal(i) {
     const miss = !fd.get('message').trim() ? 'Say what you’d bring.' : !fd.get('role').trim() ? 'Name your role.' : !fd.get('agree') ? 'Agree to the terms to send a contribution.' : (f.nda && !fd.get('nda')) ? 'Confirm you’ll keep unreleased material confidential.' : '';
     if (miss) { err.textContent = miss; err.hidden = false; return; }
     run('contribute', [i.id, {role:fd.get('role').trim(), message:fd.get('message').trim(), visibility:fd.get('vis'), ...o}],
-      r => r === 'guardian' ? 'Sent to your guardian for approval' : 'Contribution sent', {form, err, close:true});
+      r => r === 'guardian' ? toGuardian() : 'Contribution sent', {form, err, close:true});
   });
 }
-A.accept = el => { const who = S.user(S.contrib(el.dataset.id).userId); run('accept', [el.dataset.id], r => r === 'guardian' ? 'Sent to your guardian to approve' : `${who.name} accepted`); };
+A.accept = el => { const who = S.user(S.contrib(el.dataset.id).userId); run('accept', [el.dataset.id], r => r === 'guardian' ? toGuardian() : `${who.name} accepted`); };
 A.decline = el => run('decline', [el.dataset.id], 'Declined');
 
 A['start-project'] = el => {
@@ -227,8 +231,11 @@ A['clear-flag'] = el => run('clearFlag', [el.dataset.id], 'Warning sent');
 A.unban = el => { const u = S.user(el.dataset.id); confirmBox(`Lift ${u.name}’s ban?`, 'Only after a successful appeal. Their content becomes visible again.', 'Lift ban', () => run('unban', [u.id], 'Ban lifted')); };
 
 /* ---------- guardians ---------- */
-A['g-yes'] = el => run('resolveGuardian', [el.dataset.id, true], 'Approved');
+A['g-yes'] = el => { const g = S.db.guardian.find(x => x.id === el.dataset.id);
+  run('resolveGuardian', [el.dataset.id, true], g?.kind === 'share' ? 'Approved. Trust & Safety checks it next' : 'Approved'); };
 A['g-no'] = el => run('resolveGuardian', [el.dataset.id, false], 'Declined');
+F['share-review'] = (form, sub) => { const ok = (sub?.value || 'yes') === 'yes';
+  run('reviewShare', [form.dataset.id, ok, form.note.value.trim()], ok ? 'Approved. Contact details shared' : 'Declined', {form}); };
 
 /* ---------- financers ---------- */
 A.interest = el => {
@@ -254,7 +261,7 @@ A.pitch = el => {
       <label>Why it fits<textarea name="message" required maxlength="800"></textarea></label>
       <div class="mfoot"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri">Send pitch</button></div></form>`);
   $('#pt', m).onsubmit = e => { e.preventDefault(); const fd = new FormData(e.target);
-    run('pitch', [{to:fin.id, ideaId:fd.get('idea'), callId:call.id, message:fd.get('message').trim()}], r => r === 'guardian' ? 'Sent to your guardian' : 'Pitch sent', {form:e.target, close:true}); };
+    run('pitch', [{to:fin.id, ideaId:fd.get('idea'), callId:call.id, message:fd.get('message').trim()}], r => r === 'guardian' ? toGuardian() : 'Pitch sent', {form:e.target, close:true}); };
 };
 A['new-call'] = () => callModal();
 function callModal() {
@@ -337,23 +344,23 @@ A.rate = el => {
 /* ---------- people ---------- */
 A.connect = el => {
   const me = S.me(), u = S.user(el.dataset.id), g = S.user((S.isMinor(me) ? me : u).guardianId);
-  run('connect', [u.id], r => r === 'guardian' ? `Sent to ${g ? g.name : 'their guardian'} for approval` : `${u.name} is in your network`);
+  run('connect', [u.id], r => r !== 'guardian' ? `${u.name} is in your network` : S.isMinor(me) ? toGuardian() : `Sent to ${g ? g.name : 'their guardian'} for approval`);
 };
 const privateContact = u => openModal(`${mhead('Contact details stay private')}<p>Adults can’t exchange contact details with supervised members. Work together in a project space, where ${esc(u.name)}’s guardian can read along.</p><div class="mfoot"><button class="btn pri" data-act="close">OK</button></div>`, {size:'sm'});
 A.share = el => {
   const me = S.me(), u = S.user(el.dataset.id);
   if (S.isMinor(u) && !S.isMinor(me) && !S.isGuardianOf(me, u.id)) return privateContact(u);
-  run('share', [u.id], r => r === 'blocked' ? (privateContact(u), '') : r === 'guardian' ? 'Sent to your guardian for approval' : `Shared with ${u.name}`);
+  run('share', [u.id], r => r === 'blocked' ? (privateContact(u), '') : r === 'guardian' ? toGuardian('. Then Trust & Safety checks it') : `Shared with ${u.name}`);
 };
 A['social-add'] = () => {
   const me = S.me();
-  const m = openModal(`${mhead('Connect an account', S.isMinor(me) ? 'Your guardian approves each account. It stays hidden from adults unless you share it through your guardian.' : 'It shows on your profile.' + (S.live ? '' : ' The live product verifies it through the service’s own sign-in.'))}
+  const m = openModal(`${mhead('Connect an account', S.isMinor(me) ? 'Your guardian approves each account. Adults see it only if you share your contact with them, which your guardian and then Trust & Safety approve.' : 'It shows on your profile.' + (S.live ? '' : ' The live product verifies it through the service’s own sign-in.'))}
     <form id="sf"><label>Service<select name="net" id="sn">${S.SOCIALS.map(s => `<option value="${s.id}">${s.name}</option>`).join('')}</select></label>
       <label>Your handle<input name="handle" id="sh" required maxlength="80" placeholder="${esc(S.SOCIALS[0].ph)}"></label>
       <div class="mfoot"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri">${S.isMinor(me) ? 'Ask my guardian' : 'Connect'}</button></div></form>`, {size:'sm'});
   $('#sn', m).onchange = e => { $('#sh', m).placeholder = S.SOCIALS.find(s => s.id === e.target.value).ph; };
   $('#sf', m).onsubmit = e => { e.preventDefault(); const fd = new FormData(e.target), net = fd.get('net'), handle = fd.get('handle').trim(), name = S.SOCIALS.find(s => s.id === net).name;
-    if (handle) run('addSocial', [net, handle], r => r === 'guardian' ? 'Sent to your guardian' : `${name} connected`, {form:e.target, close:true}); };
+    if (handle) run('addSocial', [net, handle], r => r === 'guardian' ? toGuardian() : `${name} connected`, {form:e.target, close:true}); };
 };
 A['social-del'] = el => run('delSocial', [el.dataset.id], 'Disconnected');
 A['edit-profile'] = () => {
@@ -383,8 +390,8 @@ A.signup = () => {
         <label class="opt"><input type="radio" name="role" value="financer"><span><b>Financer</b><span class="hint">Production house, agency, NGO, company, law firm, label or fund. Run by someone 18 or older.</span></span></label>
         <label class="opt"><input type="radio" name="role" value="guardian"><span><b>Parent or guardian</b><span class="hint">Supervise a member aged 14 to 17${live ? '. Use the email they gave when they joined.' : ''}</span></span></label></div></fieldset>
       <label id="fint" hidden>Organisation type<select name="finType">${S.FIN_TYPES.map(t => `<option>${t}</option>`).join('')}</select></label>
-      <div id="minor" hidden class="stack" style="gap:10px"><div class="note warn">${ic('shield')}<span>You’ll have a supervised account. Your guardian confirms it and approves contact with adults. Your public posts are reviewed first.</span></div>
-        <label>Parent or guardian’s email<input type="email" name="gmail" placeholder="${live ? 'parent@example.com' : 'dana@example.com'}"><span class="hint">${live ? 'Ask them to join storming as a parent or guardian with this email. Until they confirm your account you can keep private drafts.' : 'In this prototype, dana@example.com links to the sample guardian.'}</span></label></div>
+      <div id="minor" hidden class="stack" style="gap:10px"><div class="note warn">${ic('shield')}<span>You’ll have a supervised account. You can start right away. Your guardian confirms it and approves contact with adults, Trust & Safety checks before you share contact details with an adult, and your public posts are reviewed first.</span></div>
+        <label>Parent or guardian’s email<input type="email" name="gmail" placeholder="${live ? 'parent@example.com' : 'dana@example.com'}"><span class="hint">${live ? 'Ask them to join storming as a parent or guardian with this email. Anything that needs their approval waits until they join.' : 'In this prototype, dana@example.com links to the sample guardian.'}</span></label></div>
       <div class="lbl">Fields you work in<div class="pills">${S.DOMAINS.map(d => `<label class="pill"><input type="checkbox" name="domains" value="${d.id}">${esc(d.name)}</label>`).join('')}</div></div>
       <label class="check"><input type="checkbox" name="rules" required> I agree to the <a href="#safety" data-act="close">community rules</a>, including the ban on copying ideas</label>
       <p class="err" id="jerr" hidden></p>
@@ -419,7 +426,7 @@ A.signup = () => {
         closeModal();
         if (inNow) { go('#feed'); toast(`Welcome, ${name.split(' ')[0]}`); }
         else openModal(`${mhead('Check your email')}<p>We sent a link to <b>${esc(email)}</b>. Open it to finish joining.</p>
-          ${minor ? `<p>Then ask your parent or guardian to join storming as a guardian with <b>${esc(mail)}</b>. They confirm your account.</p>` : ''}
+          ${minor ? `<p>Then ask your parent or guardian to join storming as a guardian with <b>${esc(mail)}</b>. You can start before they do; anything that needs their approval waits for them.</p>` : ''}
           <div class="mfoot"><button class="btn pri" data-act="close">OK</button></div>`, {size:'sm'});
       } catch (x) { busy(form, false); fail(S.errText(x)); }
       return;

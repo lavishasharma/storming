@@ -52,7 +52,7 @@ Nobody can sign up as a moderator. Join on the site with your own account, then 
 update public.profiles set role = 'moderator' where handle = 'yourhandle';
 ```
 
-Moderators see reports, supervised members' posts waiting for review, low-feedback accounts and bans on the Trust & safety page.
+Moderators see reports, supervised members' posts waiting for review, contact sharing waiting for a check, low-feedback accounts and bans on the Trust & safety page.
 
 ## 6. Publish
 
@@ -63,10 +63,12 @@ Commit and push. GitHub Pages serves the new version within a minute or two.
 
 ## How supervised members join
 
-1. The teenager signs up with their date of birth and a parent or guardian's email.
-2. The parent or guardian signs up as **Parent or guardian** with that same email, and confirms it.
-3. On their first sign-in, the two accounts are linked and the guardian sees a request to confirm the account.
-4. Until the guardian confirms, the teenager can only keep private drafts. After that, contact with adults still goes through the guardian.
+1. The teenager signs up with their own email, their date of birth and a parent or guardian's email.
+2. They can start straight away: post (public posts wait for a Trust & Safety review), comment and contribute.
+3. Anything that involves an adult waits for the guardian: contributing to an adult's idea, accepting an adult onto their idea, connecting, pitching to a financer, adding a social account and sharing contact details. Requests made before the guardian joins wait for them.
+4. The parent or guardian signs up as **Parent or guardian** with that same email, and confirms it. On their first sign-in the accounts are linked, and they see a request to confirm the account plus anything already waiting.
+5. Sharing social accounts or contact details with an adult needs two approvals: the guardian's, then a moderator's on the Trust & safety page. Only then can the adult see them.
+6. If the guardian declines the account, the teenager is limited to private drafts and moderators are told.
 
 ## Good to know
 
@@ -74,4 +76,4 @@ Commit and push. GitHub Pages serves the new version within a minute or two.
 - **Files** are up to 10 MB each. Only people who can see the project can open them. Bigger files belong in a connected tool such as Google Drive or GitHub.
 - **Idea ID** compares a new idea with the ideas its author can see. Other people's private drafts aren't checked.
 - **Page size**: each visit loads up to 1,000 rows per table. That's plenty for a young community; a large one would need paging.
-- **Testing the rules**: `supabase/schema.sql` was tested against PostgreSQL 16 with 133 checks covering sign-up ages, private ideas, guardian approvals, contributions, projects and files, reports and bans, financers and notifications.
+- **Testing the rules**: `supabase/schema.sql` was tested against PostgreSQL 16 with 162 checks covering sign-up ages, private ideas, guardian approvals, Trust & Safety checks on contact sharing, guardians who join late, contributions, projects and files, reports and bans, financers and notifications.

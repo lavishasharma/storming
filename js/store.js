@@ -333,7 +333,8 @@ S.errText = e => {
   if (/Database error saving new user/i.test(m)) return 'We couldn’t create that account. The handle may be taken; try another.';
   if (/Invalid login credentials/i.test(m)) return 'That email and password don’t match an account.';
   if (/Email not confirmed/i.test(m)) return 'Confirm your email first: open the link we sent you.';
-  if (/row-level security|permission denied/i.test(m)) return 'You can’t do that here.';
+  if (/row-level security|permission denied|can't do this yet/i.test(m))
+    return S.db && S.declined(S.me()) ? 'Your guardian declined your account, so for now you can keep private drafts only.' : 'You can’t do that here.';
   if (/duplicate key/i.test(m)) return 'That’s already been done.';
   if (/violates check constraint/i.test(m)) return 'Something in the form isn’t allowed. Check it and try again.';
   if (/JWT|refresh token/i.test(m)) return 'Your session expired. Sign in again.';
@@ -438,6 +439,10 @@ S.compat = (form, ans, user) => {
 
 /* ---------- mutations ---------- */
 S.notify = (to, text, href) => { if (to) S.db.notes.unshift({id:S.uid('n'), to, text, href, at:Date.now(), read:false}); };
+S.notifyMods = (text, href) => S.db.users.filter(u => u.role === 'moderator' && u.status === 'active').forEach(u => S.notify(u.id, text, href));
+/* a supervised member whose guardian declined the account keeps private drafts only */
+S.declined = u => S.isMinor(u) && u.supervision === 'declined';
+/* minors' requests made before their guardian joins wait without a guardianId */
 S.askGuardian = (minor, kind, detail, extra = {}) => {
   const g = Object.assign({id:S.uid('g'), minorId:minor.id, guardianId:minor.guardianId, kind, detail, status:'pending', at:Date.now()}, extra);
   S.db.guardian.unshift(g);
@@ -448,24 +453,43 @@ S.connect = (a, b) => { const A = S.user(a), B = S.user(b); if (!A.network.inclu
 
 S.resolveGuardian = (id, ok) => {
   const g = S.db.guardian.find(x => x.id === id); if (!g || g.status !== 'pending') return;
-  g.status = ok ? 'approved' : 'denied'; g.decidedAt = Date.now();
   const minor = S.user(g.minorId), verdict = ok ? 'approved' : 'declined';
+  g.decidedAt = Date.now();
+  /* sharing contact details with an adult goes on to Trust & Safety */
+  if (g.kind === 'share' && ok) {
+    g.status = 'review';
+    S.notifyMods(`${minor.name}’s guardian approved sharing contact details with ${S.user(g.ref).name}. It needs your check.`, '#safety');
+    S.notify(minor.id, `Your guardian approved: ${g.detail}. Trust & Safety checks it next.`, '#safety');
+    return;
+  }
+  g.status = ok ? 'approved' : 'denied';
   if (g.kind === 'contribute') {
     const c = S.contrib(g.ref); if (c) { c.status = ok ? 'pending' : 'withdrawn'; if (ok) { const i = S.idea(c.ideaId); S.notify(i.authorId, `${minor.name} sent a contribution to “${i.title}”`, '#idea-' + i.id); } }
   } else if (g.kind === 'accept') {
     const c = S.contrib(g.ref); if (c && ok) { c.status = 'accepted'; S.notify(c.userId, `Your contribution to “${S.idea(c.ideaId).title}” was accepted`, '#idea-' + c.ideaId); }
   } else if (g.kind === 'social' && ok) {
     minor.connections[g.data.net] = g.data.handle;
-  } else if (g.kind === 'share' && ok) {
-    S.db.shares.push({from:minor.id, to:g.ref, at:Date.now()}); S.notify(g.ref, `${minor.name} shared their contact details with you`, '#profile-' + minor.id);
   } else if (g.kind === 'connect' && ok) {
     S.connect(minor.id, g.ref); S.notify(g.ref, `You are now connected with ${minor.name}`, '#profile-' + minor.id);
   } else if (g.kind === 'pitch' && ok) {
     S.db.pitches.unshift(g.data); S.notify(g.data.to, `New pitch from ${minor.name}`, '#financers');
   } else if (g.kind === 'account') {
     minor.supervision = ok ? 'confirmed' : 'declined';
+    if (!ok) S.notifyMods(`${minor.name}’s guardian declined their account. It is limited to private drafts.`, '#profile-' + minor.id);
   }
   S.notify(minor.id, `Your guardian ${verdict}: ${g.detail}`, '#safety');
+};
+/* Trust & Safety's check after a guardian approves sharing contact details with an adult */
+S.reviewShare = (id, ok, note) => {
+  const g = S.db.guardian.find(x => x.id === id); if (!g || g.status !== 'review') throw new Error('Already decided.');
+  const minor = S.user(g.minorId);
+  g.status = ok ? 'approved' : 'denied'; g.reviewNote = (note || '').trim(); g.reviewedAt = Date.now();
+  if (ok) {
+    if (!S.db.shares.some(s => s.from === minor.id && s.to === g.ref)) S.db.shares.push({from:minor.id, to:g.ref, at:Date.now()});
+    S.notify(g.ref, `${minor.name} shared their contact details with you`, '#profile-' + minor.id);
+  }
+  const msg = `Trust & Safety ${ok ? 'approved' : 'declined'}: ${g.detail}${g.reviewNote ? '. ' + g.reviewNote : ''}`;
+  S.notify(minor.id, msg, '#safety'); S.notify(g.guardianId, msg, '#safety');
 };
 
 S.addIdea = (me, data) => {

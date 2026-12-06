@@ -90,8 +90,9 @@ function feedView() {
       <aside class="stack">
         <div class="panel">
           <div class="row">${av(me)}<div><b>${esc(me.name)}</b><div class="small muted">${esc(roleLine(me))}</div></div></div>
-          ${S.live && S.isMinor(me) && me.supervision !== 'confirmed' ? `<div class="note warn">${ic('clock')}<span>${g ? `${esc(g.name)} hasn’t confirmed your account yet.` : `Your guardian hasn’t joined yet. Ask them to join storming as a parent or guardian${me.guardianEmail ? ` with ${esc(me.guardianEmail)}` : ''}.`} Until then you can keep private drafts, but you can’t post publicly, comment or contribute.</span></div>` : ''}
-          ${g ? `<div class="note warn">${ic('shield')}<span>Your account is supervised by <a href="#profile-${g.id}">${esc(g.name)}</a>. Contributions to adults’ ideas, sharing contacts and new connections go to them first.</span></div>` : ''}
+          ${S.declined(me) ? `<div class="note bad">${ic('shield')}<span>${g ? esc(g.name) : 'Your guardian'} declined your account, so for now you can keep private drafts only.</span></div>`
+            : S.isMinor(me) && !g ? `<div class="note warn">${ic('clock')}<span>Your guardian hasn’t joined yet. Ask them to join storming as a parent or guardian${me.guardianEmail ? ` with ${esc(me.guardianEmail)}` : ''}. You can post, comment and contribute now. Contact with adults waits until they join and approve it.</span></div>`
+            : g ? `<div class="note warn">${ic('shield')}<span>Your account is supervised by <a href="#profile-${g.id}">${esc(g.name)}</a>. Contributions to adults’ ideas, new connections and sharing contacts go to them first. Trust & Safety also checks before your contact details go to an adult.</span></div>` : ''}
           ${fin ? `<p class="small">Back ideas and projects with grants, deals or pro bono help. Creators see your offers on their idea or project.</p>` : ''}
           ${me.role === 'guardian' ? `<a class="btn wide" href="#safety">Review requests (${S.db.guardian.filter(x => x.guardianId === me.id && x.status === 'pending').length})</a>` : ''}
           ${mod ? `<a class="btn pri wide" href="#safety">Open the review queue</a>` : ''}
@@ -288,6 +289,8 @@ function profileView(id) {
   const showSocial = S.socialsVisible(u, me);
   const g = u.guardianId && S.user(u.guardianId);
   const connected = S.inNetwork(me.id, u.id);
+  const shared = S.db.shares.some(s => s.from === me.id && s.to === u.id);
+  const pendingShare = !shared && S.db.guardian.some(x => x.kind === 'share' && x.minorId === me.id && x.ref === u.id && ['pending', 'review'].includes(x.status));
   const pendingConnect = S.db.guardian.some(x => x.kind === 'connect' && x.status === 'pending' && ((x.minorId === me.id && x.ref === u.id) || (x.minorId === u.id && x.ref === me.id)));
   const cross = S.crossesAge(me, u);
   const canAct = !own && !mod && u.role !== 'moderator' && me.status === 'active';
@@ -295,11 +298,11 @@ function profileView(id) {
       <div class="stack" style="gap:6px"><h1>${esc(u.name)}</h1><div class="meta">@${esc(u.handle)}${u.location ? ` · ${esc(u.location)}` : ''} ${badges(u)}</div>${u.bio ? `<p class="lead">${esc(u.bio)}</p>` : ''}</div>
       <div class="row">${own ? `<button class="btn" data-act="edit-profile">Edit profile</button>` : ''}
         ${canAct ? `${connected ? '<span class="badge ok">In your network</span>' : pendingConnect ? '<span class="badge minor">Waiting for guardian</span>' : `<button class="btn bolt" data-act="connect" data-id="${u.id}">${ic('plus', 16)} Add to network</button>`}
-        <button class="btn" data-act="share" data-id="${u.id}">Share my contact</button>
+        ${shared ? '<span class="badge ok">Contact shared</span>' : pendingShare ? '<span class="badge minor">Contact waiting for approval</span>' : `<button class="btn" data-act="share" data-id="${u.id}">Share my contact</button>`}
         <button class="btn ghost" data-act="report" data-user="${u.id}" aria-label="Report ${esc(u.name)}">${ic('flag')}</button>` : ''}</div></div></div></section>
     <div class="wrap"><div class="cols"><div class="stack">
       ${u.status === 'banned' ? `<div class="note bad">${ic('shield')}<span><b>Banned ${u.bannedAt ? esc(fmtDate(u.bannedAt)) : ''}.</b> ${esc(u.banReason || '')}</span></div>` : ''}
-      ${cross && canAct ? `<div class="note warn">${ic('shield')}<span>${S.isMinor(u) ? `${esc(u.name)} has a supervised account. Connecting and sharing contacts go through their guardian, and the best place to talk is a project space.` : `You have a supervised account. Connecting with ${esc(u.name)} or sharing your contact goes to your guardian first.`}</span></div>` : ''}
+      ${cross && canAct ? `<div class="note warn">${ic('shield')}<span>${S.isMinor(u) ? `${esc(u.name)} has a supervised account. Connecting and sharing contacts go through their guardian, and the best place to talk is a project space.` : `You have a supervised account. Connecting with ${esc(u.name)} goes to your guardian first. Sharing your contact goes to your guardian, then Trust & Safety.`}</span></div>` : ''}
       <section class="sec"><h2>Portfolio</h2>${portfolio.length ? `<div class="grid2">${portfolio.map(p => { const m = p.members.find(x => x.userId === u.id); return `<article class="panel"><span class="badge ok" style="justify-self:start">Completed ${esc(fmtDate(p.completedAt))}</span><h3><a href="#project-${p.id}">${esc(p.title)}</a></h3><p class="small">${esc(p.desc)}</p><span class="small muted">${esc(m.role)} with ${p.members.filter(x => x.userId !== u.id).map(x => esc(S.user(x.userId).name)).join(', ')}</span>${p.tools.length ? `<div class="row small">${p.tools.map(t => `<a href="${esc(t.url)}" target="_blank" rel="noopener noreferrer">${esc(t.label || t.id)}</a>`).join(' · ')}</div>` : ''}</article>`; }).join('')}</div>` : `<p class="muted">Finished projects appear here automatically.</p>`}</section>
       ${active.length ? `<section class="sec"><h2>Active projects</h2><div class="grid2">${active.map(projCard).join('')}</div></section>` : ''}
       ${u.role === 'financer' ? `<section class="sec"><h2>Open calls</h2>${u.calls.map(c => callRow(c, u)).join('') || '<p class="muted">No open calls.</p>'}</section>` : ''}
@@ -384,7 +387,7 @@ function licensingView() {
 /* ---------- trust & safety ---------- */
 const RULES = `<section class="sec"><h2>Community rules</h2><div class="grid3">
   <div class="panel"><h3>14 and over</h3><p class="small">You must be 14 to join. Members aged 14 to 17 have supervised accounts linked to a parent or guardian, and their public posts are reviewed before anyone sees them.</p></div>
-  <div class="panel"><h3>Contact with supervised members</h3><p class="small">A supervised member can’t share social accounts or contact details with an adult, or connect with one, without their guardian’s approval. Adults talk to them in project spaces, which guardians can read.</p></div>
+  <div class="panel"><h3>Contact with supervised members</h3><p class="small">A supervised member connects with an adult only with their guardian’s approval. Sharing social accounts or contact details with an adult needs their guardian’s approval and then a Trust & Safety check. Adults talk to them in project spaces, which guardians can read.</p></div>
   <div class="panel"><h3>Copying ideas</h3><p class="small">Reposting someone else’s idea as your own is theft. Confirmed cases get a permanent ban and the copy is removed.</p></div>
   <div class="panel"><h3>Bad feedback</h3><p class="small">Collaborators rate each other at the end of a project. An average below 2.5 across three or more ratings sends the account to review, which can end in a ban.</p></div>
   <div class="panel"><h3>Reporting</h3><p class="small">Use the flag on any idea or profile. Reports are private. You’ll get a notification when a decision is made.</p></div>
@@ -402,19 +405,29 @@ function reportCard(r, open) {
       <div class="row"><button class="btn bad" name="a" value="ban">Ban ${esc(t.name.split(' ')[0])}</button><button class="btn" name="a" value="warn">Warn</button><button class="btn ghost" name="a" value="dismiss">Dismiss</button></div></form>`
       : `<div class="note ${r.status === 'banned' ? 'bad' : r.status === 'warned' ? 'warn' : ''}"><span><b>${r.status === 'open' ? 'Open' : r.status[0].toUpperCase() + r.status.slice(1)}</b>${r.decidedAt ? ` ${esc(fmtDate(r.decidedAt))}` : ''}${r.decision ? ': ' + esc(r.decision) : ''}</span></div>`}</article>`;
 }
+const gStatus = (x, forMinor) => {
+  const when = t => t ? ' ' + esc(fmtDate(t)) : '';
+  if (x.status === 'pending') return `<span class="badge minor">${forMinor ? (x.guardianId ? 'Waiting for guardian' : 'Waiting for your guardian to join') : 'Waiting'}</span>`;
+  if (x.status === 'review') return `<span class="badge minor">${forMinor ? 'Guardian approved · waiting for Trust & Safety' : `You approved${when(x.decidedAt)} · Trust & Safety is checking`}</span>`;
+  if (x.status === 'approved') return `<span class="badge ok">${x.reviewedAt ? 'Approved by Trust & Safety' : 'Approved'}${when(x.reviewedAt || x.decidedAt)}</span>`;
+  return `<span class="badge">${x.reviewedAt ? 'Declined by Trust & Safety' : 'Declined'}${when(x.reviewedAt || x.decidedAt)}</span>`;
+};
+const gNote = x => x.reviewNote ? `<p class="small muted">Trust & Safety: “${esc(x.reviewNote)}”</p>` : '';
 function guardRow(g) {
   return `<li><div class="row between"><b>${esc(g.detail)}</b><span class="small muted">${esc(rel(g.at))}</span></div>
     ${g.kind === 'contribute' && S.contrib(g.ref) ? `<p class="small">“${esc(S.contrib(g.ref).message)}” · <a href="#idea-${S.contrib(g.ref).ideaId}">See the idea</a></p>` : ''}
     ${g.kind === 'share' || g.kind === 'connect' ? `<p class="small">With ${ulink(S.user(g.ref))}</p>` : ''}
-    ${g.status === 'pending' ? `<div class="row"><button class="btn pri sm" data-act="g-yes" data-id="${g.id}">Approve</button><button class="btn sm" data-act="g-no" data-id="${g.id}">Decline</button></div>` : `<span class="badge ${g.status === 'approved' ? 'ok' : ''}" style="justify-self:start">${g.status === 'approved' ? 'Approved' : 'Declined'} ${g.decidedAt ? esc(fmtDate(g.decidedAt)) : ''}</span>`}</li>`;
+    ${g.kind === 'share' && g.status === 'pending' ? `<p class="small muted">If you approve, Trust & Safety checks it before anything is shared.</p>` : ''}
+    ${g.status === 'pending' ? `<div class="row"><button class="btn pri sm" data-act="g-yes" data-id="${g.id}">Approve</button><button class="btn sm" data-act="g-no" data-id="${g.id}">Decline</button></div>` : `<div style="justify-self:start">${gStatus(g, false)}</div>${gNote(g)}`}</li>`;
 }
 function safetyView() {
   const me = S.me();
   let top = '', lead = 'How storming keeps collaborators, and especially members aged 14 to 17, safe.';
   if (S.isMod(me)) {
-    lead = 'Reports, supervised members’ posts and low-feedback accounts waiting for a decision.';
+    lead = 'Reports, supervised members’ posts and contact sharing, and low-feedback accounts waiting for a decision.';
     const open = S.db.reports.filter(r => r.status === 'open'), done = S.db.reports.filter(r => r.status !== 'open');
     const posts = S.db.ideas.filter(i => i.review === 'pending');
+    const shares = S.db.guardian.filter(x => x.kind === 'share' && x.status === 'review');
     const flagged = S.db.users.filter(u => S.flagged(u.id));
     const banned = S.db.users.filter(u => u.status === 'banned');
     top = `<div class="cols"><div class="stack">
@@ -422,6 +435,13 @@ function safetyView() {
       <h2>Supervised posts to review <span class="muted" style="font-weight:600">${posts.length}</span></h2>
       ${posts.map(i => `<article class="panel"><div class="row between">${ulink(S.user(i.authorId), 'sm', true)}<span class="small muted">${esc(rel(i.createdAt))}</span></div><h3><a href="#idea-${i.id}">${esc(i.title)}</a></h3><p class="small">${esc(i.summary)}</p><p class="small">${esc(i.body)}</p>
         <form data-form="review" data-id="${i.id}" style="gap:10px"><label>Note to the member <span class="hint">optional</span><input name="note" maxlength="200"></label><div class="row"><button class="btn pri" name="a" value="approved">Approve</button><button class="btn bad" name="a" value="rejected">Don’t approve</button></div></form></article>`).join('') || '<div class="empty">Nothing waiting.</div>'}
+      <h2>Contact sharing to check <span class="muted" style="font-weight:600">${shares.length}</span></h2>
+      ${shares.map(x => { const k = S.user(x.minorId), a = S.user(x.ref), gd = S.user(x.guardianId);
+        return `<article class="panel"><div class="row between"><b>${esc(x.detail)}</b><span class="small muted">${esc(rel(x.decidedAt || x.at))}</span></div>
+          <p class="small">${ulink(k, 'sm', true)} wants to share their social accounts and contact details with ${ulink(a, 'sm', true)}.${gd ? ` Their guardian ${ulink(gd)} approved it.` : ''}</p>
+          <p class="small muted">Check that ${esc(a.name)} is collaborating with ${esc(k.name)} on storming and has a reason to talk outside it. On approval, ${esc(a.name)} can see ${esc(k.name)}’s connected accounts.</p>
+          <form data-form="share-review" data-id="${x.id}" style="gap:10px"><label>Note to the member and guardian <span class="hint">optional</span><input name="note" maxlength="200"></label>
+            <div class="row"><button class="btn pri" name="a" value="yes">Approve</button><button class="btn bad" name="a" value="no">Decline</button></div></form></article>`; }).join('') || '<div class="empty">Nothing waiting.</div>'}
       <h2>Low-feedback accounts <span class="muted" style="font-weight:600">${flagged.length}</span></h2>
       ${flagged.map(u => { const r = S.rep(u.id); return `<article class="panel"><div class="row between">${ulink(u, 'sm', true)}${stars(r.avg, r.n)}</div><ul class="list">${S.db.ratings.filter(x => x.to === u.id).map(x => `<li class="small"><b>${x.stars}/5 from ${esc(S.user(x.from).name)}:</b> ${esc(x.text)}</li>`).join('')}</ul><div class="row"><button class="btn bad" data-act="ban-user" data-id="${u.id}">Ban</button><button class="btn" data-act="clear-flag" data-id="${u.id}">Keep, with a warning</button></div></article>`; }).join('') || '<div class="empty">No accounts below the line.</div>'}
       </div><aside class="stack"><div class="panel"><h3>Banned accounts</h3><ul class="list">${banned.map(u => `<li>${ulink(u)}<span class="small muted">${esc(u.banReason || '')}</span><button class="btn sm" data-act="unban" data-id="${u.id}" style="justify-self:start">Lift ban after appeal</button></li>`).join('') || '<li class="muted">None</li>'}</ul></div>
@@ -438,15 +458,15 @@ function safetyView() {
         <div class="panel"><h3>Earlier decisions</h3>${hist.length ? `<ul class="list">${hist.map(guardRow).join('')}</ul>` : '<p class="muted">None yet.</p>'}</div></div>
         <aside class="stack"><div class="panel"><h3>${esc(k.name.split(' ')[0])}’s activity</h3><dl class="kv"><dt>Ideas</dt><dd>${ideas.length}</dd><dt>Contributions</dt><dd>${cons.length}</dd><dt>Projects</dt><dd>${projs.length}</dd></dl>
           <ul class="list">${ideas.map(i => `<li><a href="#idea-${i.id}">${esc(i.title)}</a>${i.review === 'pending' ? '<span class="badge minor" style="justify-self:start">In review</span>' : ''}</li>`).join('')}${projs.map(p => `<li><a href="#project-${p.id}">${esc(p.title)}</a><span class="small muted">Project</span></li>`).join('')}</ul></div>
-          <div class="panel tint"><h3>What needs you</h3><ul class="small" style="margin:0;padding-left:18px"><li>Contributing to an adult’s idea</li><li>Accepting an adult onto their idea</li><li>Sharing contacts or connecting with an adult</li><li>Connecting a social account</li><li>Pitching to a financer</li></ul></div></aside></div>`;
+          <div class="panel tint"><h3>What needs you</h3><ul class="small" style="margin:0;padding-left:18px"><li>Contributing to an adult’s idea</li><li>Accepting an adult onto their idea</li><li>Connecting with an adult</li><li>Sharing contacts with an adult (Trust & Safety checks it after you)</li><li>Connecting a social account</li><li>Pitching to a financer</li></ul></div></aside></div>`;
     }).join('');
   } else {
     const mine = S.db.reports.filter(r => r.by === me.id);
     const rq = S.isMinor(me) ? S.db.guardian.filter(g => g.minorId === me.id) : [];
     const g = me.guardianId && S.user(me.guardianId);
     top = `<div class="cols"><div class="stack">
-      ${S.isMinor(me) ? `<div class="panel"><h3>Your supervised account</h3><p class="small">Your guardian is ${ulink(g)}. They see your requests and can read your projects. Supervision ends on your 18th birthday.</p>
-        ${rq.length ? `<ul class="list">${rq.map(x => `<li><div class="row between"><span>${esc(x.detail)}</span><span class="badge ${x.status === 'approved' ? 'ok' : x.status === 'pending' ? 'minor' : ''}">${x.status === 'pending' ? 'Waiting' : x.status === 'approved' ? 'Approved' : 'Declined'}</span></div></li>`).join('')}</ul>` : ''}</div>` : ''}
+      ${S.isMinor(me) ? `<div class="panel"><h3>Your supervised account</h3><p class="small">${g ? `Your guardian is ${ulink(g)}. They see your requests and can read your projects.` : `Your guardian hasn’t joined yet${me.guardianEmail ? ` (${esc(me.guardianEmail)})` : ''}. Requests that need them wait here until they join.`} Sharing your contact with an adult is also checked by Trust & Safety. Supervision ends on your 18th birthday.</p>
+        ${rq.length ? `<ul class="list">${rq.map(x => `<li><div class="row between"><span>${esc(x.detail)}</span>${gStatus(x, true)}</div>${gNote(x)}</li>`).join('')}</ul>` : ''}</div>` : ''}
       <h2>Your reports</h2>${mine.length ? mine.map(r => reportCard(r, false)).join('') : '<div class="empty">You haven’t reported anything.</div>'}
       </div><aside class="stack"><div class="panel tint"><h3>${ic('flag')} See something wrong?</h3><p class="small">Use the flag on any idea or profile. If an idea looks like yours, open your own idea first: Idea ID shows later matches with a one-click report.</p></div></aside></div>`;
   }

@@ -219,14 +219,18 @@ create table public.reports (
 create table public.guardian_requests (
   id uuid primary key default gen_random_uuid(),
   minor_id uuid not null references public.profiles(id) on delete cascade,
-  guardian_id uuid not null references public.profiles(id) on delete cascade,
+  -- Empty until the guardian joins. Requests made before then wait for them.
+  guardian_id uuid references public.profiles(id) on delete cascade,
   kind text not null check (kind in ('account','contribute','accept','social','share','connect','pitch')),
   detail text not null,
   ref uuid,
   data jsonb,
-  status text not null default 'pending' check (status in ('pending','approved','denied')),
+  -- 'review': the guardian approved sharing contact details with an adult, and Trust & Safety checks it next.
+  status text not null default 'pending' check (status in ('pending','review','approved','denied')),
+  review_note text,
   created_at timestamptz not null default now(),
-  decided_at timestamptz
+  decided_at timestamptz,
+  reviewed_at timestamptz
 );
 create index on public.guardian_requests (guardian_id, status);
 
@@ -302,11 +306,12 @@ create function public.is_guardian_of(uid uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select auth.uid() is not null and exists (select 1 from private_profiles where id = uid and guardian_id = auth.uid()) $$;
 
--- Active, and for members aged 14 to 17, a guardian has confirmed the account.
+-- Active, and not turned down by their guardian. Members aged 14 to 17 take part from the start;
+-- contact with adults waits for their guardian, and their posts for Trust & Safety.
 create function public.can_act() returns boolean
 language sql stable security definer set search_path = public as $$
-  select is_active(auth.uid()) and (not is_minor(auth.uid())
-    or exists (select 1 from private_profiles where id = auth.uid() and supervision = 'confirmed')) $$;
+  select is_active(auth.uid())
+    and not exists (select 1 from private_profiles where id = auth.uid() and supervision = 'declined') $$;
 
 -- An adult and a supervised member, where the adult is not that member's guardian.
 create function public.crosses_age(a uuid, b uuid) returns boolean
@@ -405,12 +410,18 @@ language sql immutable as $$
 -- ---------------------------------------------------------------------
 create function public.link_guardian(minor uuid, guardian uuid) returns void
 language plpgsql security definer set search_path = public as $$
+declare n int;
 begin
   update private_profiles set guardian_id = guardian, supervision = 'pending' where id = minor;
   insert into connections (a, b) values (minor, guardian), (guardian, minor) on conflict do nothing;
+  -- requests the member made before their guardian joined
+  update guardian_requests set guardian_id = guardian where minor_id = minor and guardian_id is null;
+  get diagnostics n = row_count;
   insert into guardian_requests (minor_id, guardian_id, kind, detail)
     values (minor, guardian, 'account', format('Confirm %s’s supervised account', name_of(minor)));
-  perform notify(guardian, format('%s joined Storming and named you as their guardian', name_of(minor)), '#safety');
+  perform notify(guardian, format('%s joined Storming and named you as their guardian%s', name_of(minor),
+                 case when n = 1 then '. 1 more request is waiting for you' when n > 1 then format('. %s more requests are waiting for you', n) else '' end),
+                 '#safety');
 end $$;
 
 create function public.handle_new_user() returns trigger
@@ -843,7 +854,6 @@ begin
   if crosses_age(me, target) then
     minor := case when is_minor(me) then me else target end;
     other := case when minor = me then target else me end;
-    if guardian_of(minor) is null then raise exception 'This member''s guardian hasn''t joined yet'; end if;
     if exists (select 1 from guardian_requests where kind = 'connect' and status = 'pending' and minor_id = minor and ref = other) then return 'guardian'; end if;
     insert into guardian_requests (minor_id, guardian_id, kind, detail, ref)
     values (minor, guardian_of(minor), 'connect', format('Connect %s with %s (adult)', name_of(minor), name_of(other)), other);
@@ -862,7 +872,12 @@ begin
   if not can_act() then raise exception 'Your account can''t do this yet'; end if;
   if target = me or not is_active(target) then raise exception 'You can''t share with this account'; end if;
   if is_minor(target) and not is_minor(me) and guardian_of(target) is distinct from me then return 'blocked'; end if;
+  if exists (select 1 from shares where from_id = me and to_id = target) then return 'shared'; end if;
+  -- A supervised member and an adult: their guardian approves, then Trust & Safety checks it.
   if is_minor(me) and not is_minor(target) and guardian_of(me) is distinct from target then
+    if exists (select 1 from guardian_requests where kind = 'share' and status in ('pending','review') and minor_id = me and ref = target) then
+      return 'guardian';
+    end if;
     insert into guardian_requests (minor_id, guardian_id, kind, detail, ref)
     values (me, guardian_of(me), 'share', format('Share %s’s contact details with %s (adult)', name_of(me), name_of(target)), target);
     perform notify(guardian_of(me), format('%s asked to share contact details with an adult', name_of(me)), '#safety');
@@ -881,7 +896,6 @@ begin
   if net not in ('discord','bluesky','linkedin','youtube','spotify','github','instagram','behance') then raise exception 'Unknown service'; end if;
   if char_length(trim(handle)) not between 1 and 80 then raise exception 'Add your handle'; end if;
   if is_minor(me) then
-    if guardian_of(me) is null then raise exception 'Your guardian needs to join first'; end if;
     insert into guardian_requests (minor_id, guardian_id, kind, detail, data)
     values (me, guardian_of(me), 'social', format('Connect %s (%s) to %s’s profile', initcap(net), trim(handle), name_of(me)),
             jsonb_build_object('net', net, 'handle', trim(handle)));
@@ -903,10 +917,23 @@ begin
   select * into g from guardian_requests where id = gid for update;
   if not found or g.guardian_id is distinct from auth.uid() or not is_active(auth.uid()) then raise exception 'Only this member''s guardian can decide'; end if;
   if g.status <> 'pending' then raise exception 'Already decided'; end if;
+
+  -- Sharing contact details with an adult goes on to Trust & Safety.
+  if g.kind = 'share' and ok then
+    update guardian_requests set status = 'review', decided_at = now() where id = gid;
+    perform notify_mods(format('%s’s guardian approved sharing contact details with %s. It needs your check.',
+                               name_of(g.minor_id), name_of(g.ref)), '#safety');
+    perform notify(g.minor_id, format('Your guardian approved: %s. Trust & Safety checks it next.', g.detail), '#safety');
+    return;
+  end if;
+
   update guardian_requests set status = case when ok then 'approved' else 'denied' end, decided_at = now() where id = gid;
 
   if g.kind = 'account' then
     update private_profiles set supervision = case when ok then 'confirmed' else 'declined' end where id = g.minor_id;
+    if not ok then
+      perform notify_mods(format('%s’s guardian declined their account. It is limited to private drafts.', name_of(g.minor_id)), '#profile-' || g.minor_id);
+    end if;
   elsif g.kind = 'contribute' then
     select * into c from contributions where id = g.ref;
     select * into i from ideas where id = c.idea_id;
@@ -922,9 +949,6 @@ begin
   elsif g.kind = 'social' and ok then
     insert into socials (user_id, net, handle) values (g.minor_id, g.data->>'net', g.data->>'handle')
     on conflict on constraint socials_pkey do update set handle = excluded.handle;
-  elsif g.kind = 'share' and ok then
-    insert into shares (from_id, to_id) values (g.minor_id, g.ref) on conflict do nothing;
-    perform notify(g.ref, format('%s shared their contact details with you', name_of(g.minor_id)), '#profile-' || g.minor_id);
   elsif g.kind = 'connect' and ok then
     insert into connections (a, b) values (g.minor_id, g.ref), (g.ref, g.minor_id) on conflict do nothing;
     perform notify(g.ref, format('You are now connected with %s', name_of(g.minor_id)), '#profile-' || g.minor_id);
@@ -935,6 +959,28 @@ begin
     perform notify((p->>'to_id')::uuid, format('New pitch from %s', name_of(g.minor_id)), '#financers');
   end if;
   perform notify(g.minor_id, format('Your guardian %s: %s', case when ok then 'approved' else 'declined' end, g.detail), '#safety');
+end $$;
+
+-- Trust & Safety's check, after the guardian approved a supervised member sharing contact details with an adult.
+create function public.review_share(gid uuid, ok boolean, note text) returns void
+language plpgsql security definer set search_path = public as $$
+declare g guardian_requests; msg text;
+begin
+  if not is_mod() then raise exception 'Only moderators can check this'; end if;
+  select * into g from guardian_requests where id = gid for update;
+  if not found or g.kind <> 'share' then raise exception 'Request not found'; end if;
+  if g.status <> 'review' then raise exception 'Already decided'; end if;
+  if ok and not (is_active(g.minor_id) and is_active(g.ref)) then raise exception 'One of these accounts is no longer active. Decline it instead.'; end if;
+  update guardian_requests set status = case when ok then 'approved' else 'denied' end,
+         review_note = nullif(trim(note), ''), reviewed_at = now() where id = gid;
+  if ok then
+    insert into shares (from_id, to_id) values (g.minor_id, g.ref) on conflict do nothing;
+    perform notify(g.ref, format('%s shared their contact details with you', name_of(g.minor_id)), '#profile-' || g.minor_id);
+  end if;
+  msg := format('Trust & Safety %s: %s', case when ok then 'approved' else 'declined' end, g.detail)
+         || coalesce('. ' || nullif(trim(note), ''), '');
+  perform notify(g.minor_id, msg, '#safety');
+  perform notify(g.guardian_id, msg, '#safety');
 end $$;
 
 -- ---------------------------------------------------------------------
@@ -1143,7 +1189,7 @@ grant execute on function
   public.flag_strong_match(uuid, uuid), public.create_project(uuid, text, text, text), public.complete_project(uuid),
   public.ban_user(uuid, text), public.unban_user(uuid), public.clear_flag(uuid), public.decide_report(uuid, text, text),
   public.review_idea(uuid, text, text), public.connect_with(uuid), public.share_contact(uuid), public.add_social(text, text),
-  public.resolve_guardian(uuid, boolean), public.respond_interest(uuid, boolean), public.send_pitch(uuid, uuid, uuid, text),
+  public.resolve_guardian(uuid, boolean), public.review_share(uuid, boolean, text), public.respond_interest(uuid, boolean), public.send_pitch(uuid, uuid, uuid, text),
   public.flagged(uuid)
   to authenticated;
 

@@ -101,7 +101,7 @@ Cloud.refresh = async () => {
     reports:reports.map(r => ({id:r.id, by:r.by_id, target:r.target_id, ideaId:r.idea_id, originalId:r.original_id, reason:r.reason, details:r.details,
       status:r.status, decision:r.decision || '', at:ms(r.created_at), decidedAt:ms(r.decided_at)})),
     guardian:guardian.map(g => ({id:g.id, minorId:g.minor_id, guardianId:g.guardian_id, kind:g.kind, detail:g.detail, ref:g.ref, data:g.data,
-      status:g.status, at:ms(g.created_at), decidedAt:ms(g.decided_at)})),
+      status:g.status, reviewNote:g.review_note || '', at:ms(g.created_at), decidedAt:ms(g.decided_at), reviewedAt:ms(g.reviewed_at)})),
     interests:interests.map(x => ({id:x.id, financerId:x.financer_id, ideaId:x.idea_id, projectId:x.project_id, kind:x.kind, amount:x.amount,
       message:x.message, status:x.status, at:ms(x.created_at)})),
     notes:notes.map(n => ({id:n.id, to:n.user_id, text:n.text, href:n.href, at:ms(n.created_at), read:n.read})),
@@ -149,6 +149,7 @@ Cloud.ban = (id, reason) => rpc('ban_user', {uid:id, reason});
 Cloud.clearFlag = id => rpc('clear_flag', {uid:id});
 Cloud.unban = id => rpc('unban_user', {uid:id});
 Cloud.resolveGuardian = (gid, ok) => rpc('resolve_guardian', {gid, ok});
+Cloud.reviewShare = (gid, ok, note) => rpc('review_share', {gid, ok, note:note || ''});
 
 Cloud.interest = o => q(sb.from('interests').insert({idea_id:o.ideaId || null, project_id:o.projectId || null, kind:o.kind, amount:o.amount, message:o.message}));
 Cloud.respondInterest = (id, ok) => rpc('respond_interest', {iid:id, accept:ok});

@@ -4,6 +4,6 @@
    The anon key is meant to be public; the database's own rules protect the data.
    Never put the service_role key here. */
 window.STORMING_CONFIG = {
-  supabaseUrl: '',
-  supabaseAnonKey: ''
+  supabaseUrl: 'https://mjuzhypabbwmzgwlpigs.supabase.co',
+  supabaseAnonKey: 'sb_publishable_CEHAh1aJoQdmAkFYNtmgAw_9o7IEX80'
 };

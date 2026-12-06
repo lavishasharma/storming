@@ -19,10 +19,10 @@ python -m http.server 5178 --directory storming
 | --- | --- |
 | Maya Okafor | Review a private contribution, see a financer's offer, complete a project and rate the team |
 | Arjun Rao | See the Idea ID match on his clinic app and the report he filed |
-| Sam Rivera (15) | Supervised account: contributions to adults, contact sharing and social accounts go to the guardian |
+| Sam Rivera (15) | Supervised account: contributions to adults, connections and social accounts go to the guardian; sharing contacts with an adult goes to the guardian, then Trust & Safety |
 | Dana Rivera | Guardian: approve or decline Sam's requests, see Sam's activity |
 | Northlight Pictures | Financer: offer backing, post an open call, read pitches |
-| Storming Trust & Safety | Moderator: theft reports compared side by side, supervised posts, low-feedback accounts, bans |
+| Storming Trust & Safety | Moderator: theft reports compared side by side, supervised posts, contact sharing checks, low-feedback accounts, bans |
 | Kai Mercer | What a banned account sees |
 
 ## What's in it
@@ -34,7 +34,7 @@ python -m http.server 5178 --directory storming
 - **Contributions**: public or private; the creator accepts or declines; accepted contributors join the project.
 - **Projects**: discussion, files (10 MB each when live; 400 KB in the demo), work log including in-person sessions, team and ownership shares, connected tools (GitHub, Figma, Drive, Discord and others), funding offers. Completed projects go into every member's portfolio, and members rate each other.
 - **Financers**: production houses, agencies, NGOs, companies, law firms, music labels and VC funds; open calls, pitches, backing offers.
-- **Safety**: 14+ sign-up; 14 to 17 supervised by a guardian; guardian approval for contact with adults; reviewed posts; reports; bans for confirmed theft or feedback below 2.5 across three or more ratings; appeals.
+- **Safety**: 14+ sign-up; 14 to 17 supervised by a guardian; teens can post and contribute before their guardian joins; guardian approval for contact with adults, plus a Trust & Safety check before a teen shares contact details with an adult; reviewed posts; reports; bans for confirmed theft or feedback below 2.5 across three or more ratings; appeals.
 
 ## Files
 

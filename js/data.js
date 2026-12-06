@@ -11,8 +11,12 @@ const joinIfProject = c => {
   S.notify(c.userId, `You’re on the team for “${p.title}”`, '#project-' + p.id);
 };
 
+const DECLINED = 'Your guardian declined your account, so for now you can keep private drafts only.';
+const notDeclined = () => { if (S.declined(me())) throw new Error(DECLINED); };
+
 /* ideas */
 Demo.addIdea = (data, strongId) => {
+  if (data.visibility !== 'private') notDeclined();
   const m = me(), ni = S.addIdea(m, data);
   (data.credits || []).forEach(cid => S.notify(S.idea(cid).authorId, `${m.name} credited your idea in “${ni.title}”`, '#idea-' + ni.id));
   if (strongId) S.report('u11', {target:m.id, ideaId:ni.id, originalId:strongId, reason:'theft', details:'Automatic: Idea ID found a strong match with an earlier idea and the poster filed without credit.'});
@@ -20,6 +24,7 @@ Demo.addIdea = (data, strongId) => {
 };
 Demo.editIdea = (id, data, note) => { const i = S.idea(id); S.editIdea(i, data, note); i.versions[i.versions.length - 1].fp = S.fingerprint(data, Date.now()); };
 Demo.contribute = (ideaId, o) => {
+  notDeclined();
   const m = me(), i = S.idea(ideaId), a = S.user(i.authorId), needG = S.isMinor(m) && !S.isMinor(a);
   const c = {id:S.uid('c'), ideaId, userId:m.id, agreed:true, at:Date.now(), ...o, status:needG ? 'awaiting-guardian' : 'pending'};
   S.db.contributions.push(c);
@@ -37,6 +42,7 @@ Demo.askCredit = (laterId, origId) => {
 };
 Demo.delComment = id => { S.db.comments = S.db.comments.filter(c => c.id !== id); };
 Demo.comment = (ideaId, text) => {
+  notDeclined();
   const m = me(), i = S.idea(ideaId);
   S.db.comments.push({id:S.uid('m'), ideaId, userId:m.id, text, at:Date.now()});
   if (i.authorId !== m.id) S.notify(i.authorId, `${m.name} commented on “${i.title}”`, '#idea-' + i.id);
@@ -56,6 +62,7 @@ Demo.ban = (uid, reason) => S.ban(uid, reason);
 Demo.clearFlag = uid => { const u = S.user(uid); u.flagCleared = true; u.warnings = (u.warnings || 0) + 1; S.notify(u.id, 'Trust & Safety warning: your collaboration feedback is low. Another low rating may lead to a ban.', '#safety'); };
 Demo.unban = uid => { const u = S.user(uid); u.status = 'active'; u.banReason = ''; u.flagCleared = true; S.notify(u.id, 'Your appeal was accepted and your ban was lifted', '#safety'); };
 Demo.resolveGuardian = (gid, ok) => { const g = S.db.guardian.find(x => x.id === gid); S.resolveGuardian(gid, ok); if (ok && g.kind === 'accept') joinIfProject(S.contrib(g.ref)); };
+Demo.reviewShare = (gid, ok, note) => S.reviewShare(gid, ok, note);
 
 /* financers */
 Demo.interest = o => {
@@ -69,6 +76,7 @@ Demo.respondInterest = (id, ok) => {
   S.notify(x.financerId, `Your ${x.kind.toLowerCase()} offer was ${x.status}`, ok ? (x.ideaId ? '#idea-' + x.ideaId : '#project-' + x.projectId) : '#financers');
 };
 Demo.pitch = o => {
+  notDeclined();
   const m = me(), fin = S.user(o.to), p = {id:S.uid('t'), from:m.id, at:Date.now(), ...o};
   if (S.isMinor(m)) { S.askGuardian(m, 'pitch', `Pitch “${S.idea(p.ideaId).title}” to ${fin.name}`, {data:p}); return 'guardian'; }
   S.db.pitches.unshift(p); S.notify(fin.id, `New pitch from ${m.name}: “${S.idea(p.ideaId).title}”`, '#financers');
@@ -104,7 +112,9 @@ Demo.rate = (pid, ratings) => rateAll(S.project(pid), ratings);
 
 /* people */
 Demo.connect = uid => {
+  notDeclined();
   const m = me(), u = S.user(uid);
+  if (S.inNetwork(m.id, u.id)) return 'connected';
   if (S.crossesAge(m, u)) {
     const minor = S.isMinor(m) ? m : u, other = minor === m ? u : m;
     S.askGuardian(minor, 'connect', `Connect ${minor.name} with ${other.name} (adult)`, {ref:other.id});
@@ -114,10 +124,17 @@ Demo.connect = uid => {
   return 'connected';
 };
 Demo.share = uid => {
+  notDeclined();
   const m = me(), u = S.user(uid);
   if (S.isMinor(u) && !S.isMinor(m) && !S.isGuardianOf(m, u.id)) return 'blocked';
-  if (S.isMinor(m) && !S.isMinor(u)) { S.askGuardian(m, 'share', `Share ${m.name}’s contact details with ${u.name} (adult)`, {ref:u.id}); return 'guardian'; }
-  if (!S.db.shares.some(s => s.from === m.id && s.to === u.id)) S.db.shares.push({from:m.id, to:u.id, at:Date.now()});
+  if (S.db.shares.some(s => s.from === m.id && s.to === u.id)) return 'shared';
+  /* a supervised member and an adult: their guardian approves, then Trust & Safety checks it */
+  if (S.isMinor(m) && !S.isMinor(u) && !S.isGuardianOf(u, m.id)) {
+    if (!S.db.guardian.some(x => x.kind === 'share' && x.minorId === m.id && x.ref === u.id && ['pending', 'review'].includes(x.status)))
+      S.askGuardian(m, 'share', `Share ${m.name}’s contact details with ${u.name} (adult)`, {ref:u.id});
+    return 'guardian';
+  }
+  S.db.shares.push({from:m.id, to:u.id, at:Date.now()});
   S.notify(u.id, `${m.name} shared their contact details with you`, '#profile-' + m.id);
   return 'shared';
 };
