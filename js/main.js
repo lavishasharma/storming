@@ -74,14 +74,18 @@ document.addEventListener('keydown', e => {
 });
 window.addEventListener('hashchange', () => { ui.pop = null; closeModal(); render(); });
 
-/* Live when config.js names a Supabase project; ?demo keeps the sample-people demo. */
-S.live = Cloud.configured && !new URLSearchParams(location.search).has('demo');
+/* The site opens as a demo with sample people. ?live opens the real database named in config.js.
+   Links in sign-up and password emails come back with sign-in details in the address, so they open live too. */
+const qs = new URLSearchParams(location.search);
+const authReturn = /(^|[#&])(access_token|error_description)=/.test(location.hash) || qs.has('code');
+S.live = Cloud.configured && (qs.has('live') || authReturn);
+if (S.live && !qs.has('live')) history.replaceState(null, '', location.pathname + (location.search ? location.search + '&live' : '?live') + location.hash);
 const foot = $('#foot-note');
 if (S.live) {
-  foot.textContent = 'Storming. Ideas are shared only with the people you choose.';
+  foot.innerHTML = 'Storming, live: real accounts and shared data. <a href="./">Back to the demo</a>';
   S.db = S.empty(); render();
   Cloud.init().catch(e => { Cloud.failed = S.errText(e); Cloud.ready = true; render(); });
 } else {
-  if (Cloud.configured) foot.innerHTML = 'Demo with sample people. Everything you add stays in this browser. <a href="./">Go to the live site</a>';
+  foot.textContent = 'Demo with sample people. Everything you add stays in this browser.';
   S.load(); render();
 }

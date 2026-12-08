@@ -490,5 +490,5 @@ function welcomeView() {
       <div class="panel"><h3>${ic('fp')} Filed and fingerprinted</h3><p class="small">Every idea gets a server timestamp and a fingerprint. Idea ID flags later look-alikes, and confirmed copying is a permanent ban.</p></div>
       <div class="panel"><h3>${ic('hand')} Collaboration, not freelancing</h3><p class="small">People contribute to ideas on terms the creator sets: credit, a split, revenue share or equal ownership. Financers back projects; they don’t hire.</p></div>
       <div class="panel"><h3>${ic('shield')} Safe from age 14</h3><p class="small">Members aged 14 to 17 join with a parent or guardian, who approves contact with adults. Their public posts are reviewed first.</p></div></div>
-      <p class="small muted">Want to look around first? <a href="?demo#feed">Try the demo with sample people</a>. Nothing you do there is shared. <a href="#licensing">How licensing works</a>.</p></div>`;
+      <p class="small muted">Want to look around first? <a href="./#feed">Try the demo with sample people</a>. Nothing you do there is shared. <a href="#licensing">How licensing works</a>.</p></div>`;
 }

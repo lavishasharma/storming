@@ -58,8 +58,8 @@ Moderators see reports, supervised members' posts waiting for review, contact sh
 
 Commit and push. GitHub Pages serves the new version within a minute or two.
 
-- `https://lavishasharma.github.io/storming/` is the live site.
-- `https://lavishasharma.github.io/storming/?demo` keeps the demo with sample people. Nothing done there is shared.
+- `https://lavishasharma.github.io/storming/` opens the demo with sample people. Nothing done there is shared.
+- `https://lavishasharma.github.io/storming/?live` opens the real database: sign-up, sign-in and shared data. Links in confirmation and password emails open this version on their own.
 
 ## How supervised members join
 

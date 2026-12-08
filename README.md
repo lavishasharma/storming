@@ -4,8 +4,8 @@ A collaboration network for ideas across music, fashion, movies, shows, plays, s
 
 It runs in two modes:
 
-- **Live**: real accounts, shared data, files and live updates through Supabase. Set it up with [SETUP.md](SETUP.md).
-- **Demo**: sample people, saved only in your browser. This is what runs when `js/config.js` is empty, and at `?demo` once the site is live. Use the account menu (top right) to switch between sample people and try each role.
+- **Live**, at `?live`: real accounts, shared data, files and live updates through Supabase. Set it up with [SETUP.md](SETUP.md).
+- **Demo**: sample people, saved only in your browser. This is what the site opens with. Use the account menu (top right) to switch between sample people and try each role.
 
 Open `index.html` through any static server, for example:
 
@@ -39,7 +39,7 @@ python -m http.server 5178 --directory storming
 ## Files
 
 - `supabase/schema.sql`: the database. Tables, security rules, and functions for every step that needs checking: accepting contributions, guardian approvals, starting and completing projects, moderation and bans.
-- `js/config.js`: your Supabase project URL and public key. Empty means demo mode.
+- `js/config.js`: your Supabase project URL and public key, used at `?live`. Empty means demo only.
 - `js/cloud.js`: live mode. Sign-in, loading what the signed-in person may see, live updates, files.
 - `js/data.js`: demo mode. The same operations on the sample data.
 - `js/store.js`: sample content, the page-side copy of the rules, and `S.act`, which sends every change to live or demo.
