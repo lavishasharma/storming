@@ -24,7 +24,8 @@ The demo runs in your browser with sample people. Nothing you do there is shared
 | Sam Rivera | 15, supervised account | What teenagers can do, and what goes to their guardian |
 | Dana Rivera | Guardian | Approving Sam's requests |
 | Northlight Pictures | Financer (production house) | Backing offers, open calls, pitches |
-| Storming Trust & Safety | Moderator | Reports, reviews and bans |
+| Storming Trust & Safety | Moderator | Reports and reviews; report decisions and bans go to the admin |
+| Storming Admin | Admin | Approving moderators' decisions on reports and bans |
 | Kai Mercer | Banned | What a banned account sees |
 
 ## Demo tour
@@ -92,19 +93,27 @@ As Dana:
 
 ### 9. Trust & Safety (Storming Trust & Safety)
 
-Everything is on the **Trust & safety** page:
+Everything is on the **Trust & safety** page. Decisions on reports, bans and lifted bans go to the admin and take effect once the admin approves them.
 
-1. **Reports**: Arjun's report about Jordan Blake, with both ideas side by side, their filing times and the concept overlap. Ban, warn or dismiss, and both people are told the outcome.
+1. **Reports**: Arjun's report about Jordan Blake, with both ideas side by side, their filing times and the concept overlap. Choose ban, warn or dismiss: the decision goes to the admin, and the card shows it's waiting. Priya Nair's spam report about Tidewater Records is already waiting, with a proposed warning.
 2. **Supervised posts to review**: Sam's zine. Approve it or not, with a note to him.
 3. **Contact sharing to check**: appears once Dana approves Sam's contact share. Approving lets Elena see Sam's accounts.
-4. **Low-feedback accounts**: Jordan Blake averages 2.3 stars from three ratings. Ban him, or keep him with a warning.
-5. **Banned accounts**: Kai Mercer, banned for copying Maya's idea. A ban can be lifted after an appeal.
+4. **Low-feedback accounts**: Jordan Blake averages 2.3 stars from three ratings. Ask the admin to ban him, or keep him with a warning.
+5. **Banned accounts**: Kai Mercer, banned for copying Maya's idea. A ban can be lifted after an appeal, once the admin approves.
+6. **Waiting for the admin** and **Admin decisions**, on the right: what's been sent to the admin and what they decided.
 
-### 10. A banned account (Kai Mercer)
+### 10. The admin (Storming Admin)
+
+1. The Ideas page shows how many approvals are waiting.
+2. On the **Trust & safety** page, **Waiting for your approval** lists each moderator's decision with its evidence: the report, the ratings, or the ban to be lifted. Approve it, or decline it with a note to the moderator. Try the proposed warning for Tidewater Records, or ban Jordan Blake as the moderator first and approve it here.
+3. Once approved, the decision takes effect and everyone involved is told: the person reported, whoever reported them, and the moderator.
+4. The admin can also decide reports, ban and lift bans directly. Those take effect straight away.
+
+### 11. A banned account (Kai Mercer)
 
 Switch to Kai: the site shows only the ban and its reason.
 
-### 11. Joining
+### 12. Joining
 
 Open the account menu and click **Join storming**:
 
@@ -114,13 +123,13 @@ Open the account menu and click **Join storming**:
 
 ## The live version
 
-https://lavishasharma.github.io/storming/?live is the same site on a real database: sign-up with email confirmation, shared data, live updates and file uploads. Every rule in the tour (who sees what, guardian and Trust & Safety approvals, bans) is enforced by the database, not the page. To set up your own, see [SETUP.md](SETUP.md).
+https://lavishasharma.github.io/storming/?live is the same site on a real database: sign-up with email confirmation, shared data, live updates and file uploads. Every rule in the tour (who sees what, guardian, Trust & Safety and admin approvals, bans) is enforced by the database, not the page. To set up your own, see [SETUP.md](SETUP.md).
 
 ## How it's built
 
 - Plain HTML, CSS and JavaScript, with no framework or build step. Hosted on GitHub Pages.
 - The demo works on sample data kept in the browser (`js/data.js`). The live version runs the same operations against Supabase (`js/cloud.js`), and `S.act` in `js/store.js` picks one.
-- The database is Supabase's Postgres. Row-level security on every table decides who can read and change what. Triggers set authors, timestamps and fingerprints on the server, and database functions handle every step that needs checking: accepting contributions, guardian and Trust & Safety approvals, starting and completing projects, moderation and bans. It's all in `supabase/schema.sql`.
+- The database is Supabase's Postgres. Row-level security on every table decides who can read and change what. Triggers set authors, timestamps and fingerprints on the server, and database functions handle every step that needs checking: accepting contributions, guardian and Trust & Safety approvals, starting and completing projects, moderation, the admin's approvals and bans. It's all in `supabase/schema.sql`.
 Run it on your own computer with any static server, for example:
 
 ```
@@ -129,7 +138,7 @@ python -m http.server 5178 --directory storming
 
 ## Tests
 
-`supabase/tests/rules.sql` checks the database rules 162 ways, signed in as each kind of user: sign-up ages, who can see which ideas, guardian and Trust & Safety approvals, guardians who join late, contributions, projects and files, reports and bans, financers and notifications. `supabase/tests/supabase-stand-in.sql` provides the few parts of Supabase the schema relies on, so it all runs on plain PostgreSQL 16.
+`supabase/tests/rules.sql` checks the database rules 191 ways, signed in as each kind of user: sign-up ages, who can see which ideas, guardian and Trust & Safety approvals, guardians who join late, contributions, projects and files, reports, bans and the admin's approvals, financers and notifications. `supabase/tests/supabase-stand-in.sql` provides the few parts of Supabase the schema relies on, so it all runs on plain PostgreSQL 16.
 
 GitHub runs them on every push (see `.github/workflows/database-tests.yml`), and the badge at the top shows the latest result. To run them yourself against an empty PostgreSQL 16:
 
@@ -148,11 +157,12 @@ It creates and then uses a throwaway database called `storming_test`, and ends w
 - **Contributions**: public or private. The creator accepts or declines, and accepted contributors join the project.
 - **Projects**: discussion, files (10 MB each when live, 400 KB in the demo), work log including in-person sessions, team and ownership shares, connected tools, funding offers. Completed projects go into every member's portfolio, and members rate each other.
 - **Financers**: production houses, agencies, NGOs, companies, law firms, music labels and VC funds. Open calls, pitches and backing offers.
-- **Safety**: sign-up from age 14. Members aged 14 to 17 are supervised by a guardian and can post and contribute before their guardian joins. Contact with adults needs the guardian's approval, and sharing contact details with an adult also needs a Trust & Safety check. Their public posts are reviewed first. Reports, bans for confirmed copying or feedback below 2.5 across three or more ratings, and appeals.
+- **Safety**: sign-up from age 14. Members aged 14 to 17 are supervised by a guardian and can post and contribute before their guardian joins. Contact with adults needs the guardian's approval, and sharing contact details with an adult also needs a Trust & Safety check. Their public posts are reviewed first. Reports, bans for confirmed copying or feedback below 2.5 across three or more ratings, and appeals. A moderator decides each report, ban and lifted ban, and an admin approves it before it takes effect.
 
 ## Files
 
 - `supabase/schema.sql`: the database. Tables, security rules, and functions for every step that needs checking.
+- `supabase/updates/`: changes to run once on a database created from an earlier `schema.sql`.
 - `supabase/tests/`: the database checks and the Supabase stand-in they run on.
 - `.github/workflows/database-tests.yml`: runs the checks on GitHub.
 - `js/config.js`: the Supabase project URL and public key, used at `?live`.

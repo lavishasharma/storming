@@ -58,12 +58,14 @@ const all = (t, f, n = 5000) => { let x = sb.from(t).select('*'); if (f) x = f(x
 Cloud.refresh = async () => {
   if (!uid) return;
   const [profiles, priv, socials, conns, shares, ideas, versions, contribs, comments, projects, members, posts, logs, files, tools,
-    ratings, reports, guardian, calls, interests, pitches, notes] = await Promise.all([
+    ratings, reports, approvals, guardian, calls, interests, pitches, notes] = await Promise.all([
     all('profile_cards'), all('private_profiles'), all('socials'), all('connections'), all('shares'),
     all('ideas', x => x.order('created_at', {ascending:false})), all('idea_versions', x => x.order('at')),
     all('contributions'), all('comments', x => x.order('created_at')), all('projects', x => x.order('created_at', {ascending:false})),
     all('project_members'), all('project_posts', x => x.order('created_at')), all('project_log'), all('project_files'),
     all('project_tools', x => x.order('created_at')), all('ratings'), all('reports', x => x.order('created_at', {ascending:false})),
+    // Empty rather than an error on a database that hasn't run supabase/updates/admin-approvals.sql yet.
+    all('admin_requests', x => x.order('created_at', {ascending:false})).catch(() => []),
     all('guardian_requests', x => x.order('created_at', {ascending:false})), all('calls', x => x.order('deadline')),
     all('interests', x => x.order('created_at', {ascending:false})), all('pitches', x => x.order('created_at', {ascending:false})),
     all('notifications', x => x.order('created_at', {ascending:false}), 100)
@@ -82,7 +84,7 @@ Cloud.refresh = async () => {
   });
   const vs = group(versions, 'idea_id');
   const mem = group(members, 'project_id'), po = group(posts, 'project_id'), lg = group(logs, 'project_id'), fl = group(files, 'project_id'), tl = group(tools, 'project_id');
-  S.db = {v:1, live:true, meId:uid, users,
+  S.db = {v:2, live:true, meId:uid, users,
     ideas:ideas.map(i => ({id:i.id, authorId:i.author_id, title:i.title, summary:i.summary, body:i.body, domains:i.domains || [], tags:i.tags || [],
       visibility:i.visibility, circle:i.circle || [], license:i.license, form:Object.assign(S.blankForm(), i.form || {}), credits:i.credits || [],
       status:i.status, projectId:i.project_id || undefined, review:i.review, reviewNote:i.review_note || '', removed:i.removed, fp:i.fp || '',
@@ -100,6 +102,8 @@ Cloud.refresh = async () => {
     ratings:ratings.map(r => ({id:r.id, from:r.from_id, to:r.to_id, projectId:r.project_id, stars:r.stars, text:r.text, at:ms(r.created_at)})),
     reports:reports.map(r => ({id:r.id, by:r.by_id, target:r.target_id, ideaId:r.idea_id, originalId:r.original_id, reason:r.reason, details:r.details,
       status:r.status, decision:r.decision || '', at:ms(r.created_at), decidedAt:ms(r.decided_at)})),
+    approvals:approvals.map(q => ({id:q.id, kind:q.kind, reportId:q.report_id, target:q.target_id, action:q.action, note:q.note || '', by:q.by_id,
+      status:q.status, adminNote:q.admin_note || '', at:ms(q.created_at), decidedAt:ms(q.decided_at), decidedBy:q.decided_by})),
     guardian:guardian.map(g => ({id:g.id, minorId:g.minor_id, guardianId:g.guardian_id, kind:g.kind, detail:g.detail, ref:g.ref, data:g.data,
       status:g.status, reviewNote:g.review_note || '', at:ms(g.created_at), decidedAt:ms(g.decided_at), reviewedAt:ms(g.reviewed_at)})),
     interests:interests.map(x => ({id:x.id, financerId:x.financer_id, ideaId:x.idea_id, projectId:x.project_id, kind:x.kind, amount:x.amount,
@@ -148,6 +152,7 @@ Cloud.review = (ideaId, verdict, note) => rpc('review_idea', {iid:ideaId, verdic
 Cloud.ban = (id, reason) => rpc('ban_user', {uid:id, reason});
 Cloud.clearFlag = id => rpc('clear_flag', {uid:id});
 Cloud.unban = id => rpc('unban_user', {uid:id});
+Cloud.approve = (qid, ok, note) => rpc('decide_request', {qid, ok, note:note || ''});
 Cloud.resolveGuardian = (gid, ok) => rpc('resolve_guardian', {gid, ok});
 Cloud.reviewShare = (gid, ok, note) => rpc('review_share', {gid, ok, note:note || ''});
 

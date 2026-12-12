@@ -4,7 +4,8 @@
 --
 -- The browser is never trusted. Every rule the site shows is enforced here:
 -- who can see an idea, guardian approval for members aged 14 to 17,
--- moderator powers, bans, and which fields a person may change.
+-- moderator powers, the admin's approval of report decisions and bans,
+-- and which fields a person may change.
 -- =====================================================================
 
 -- ---------------------------------------------------------------------
@@ -14,7 +15,8 @@ create table public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   name text not null check (char_length(trim(name)) between 1 and 60),
   handle text not null check (handle ~ '^[A-Za-z0-9_.]{2,30}$'),
-  role text not null default 'creator' check (role in ('creator','financer','guardian','moderator')),
+  -- Moderators and admins are set in the SQL Editor; nobody can sign up as one.
+  role text not null default 'creator' check (role in ('creator','financer','guardian','moderator','admin')),
   fin_type text check (fin_type in ('Production house','Agency','NGO','Startup / company','Law firm','Music label','VC fund')),
   bio text not null default '' check (char_length(bio) <= 300),
   location text not null default '' check (char_length(location) <= 60),
@@ -216,6 +218,26 @@ create table public.reports (
   decided_at timestamptz
 );
 
+-- A moderator's decision on a report, a ban or a lifted ban waits here until an admin approves it.
+-- An admin's own decisions take effect straight away.
+create table public.admin_requests (
+  id uuid primary key default gen_random_uuid(),
+  kind text not null check (kind in ('report','ban','unban')),
+  report_id uuid references public.reports(id) on delete cascade,
+  target_id uuid not null references public.profiles(id) on delete cascade,
+  action text check (action in ('dismiss','warn','ban')),
+  note text,
+  by_id uuid references public.profiles(id) on delete set null,
+  status text not null default 'pending' check (status in ('pending','approved','declined')),
+  admin_note text,
+  decided_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now(),
+  decided_at timestamptz,
+  check ((kind = 'report') = (report_id is not null and action is not null))
+);
+create unique index admin_requests_one_per_report on public.admin_requests (report_id) where status = 'pending';
+create unique index admin_requests_one_per_person on public.admin_requests (target_id, kind) where status = 'pending' and kind <> 'report';
+
 create table public.guardian_requests (
   id uuid primary key default gen_random_uuid(),
   minor_id uuid not null references public.profiles(id) on delete cascade,
@@ -291,7 +313,11 @@ language sql stable security definer set search_path = public as $$
 
 create function public.is_mod() returns boolean
 language sql stable security definer set search_path = public as $$
-  select exists (select 1 from profiles where id = auth.uid() and role = 'moderator' and status = 'active') $$;
+  select exists (select 1 from profiles where id = auth.uid() and role in ('moderator','admin') and status = 'active') $$;
+
+create function public.is_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from profiles where id = auth.uid() and role = 'admin' and status = 'active') $$;
 
 create function public.is_minor(uid uuid) returns boolean
 language sql stable security definer set search_path = public as $$
@@ -399,7 +425,12 @@ language sql security definer set search_path = public as $$
 create function public.notify_mods(msg text, link text) returns void
 language sql security definer set search_path = public as $$
   insert into notifications (user_id, text, href)
-  select id, msg, link from profiles where role = 'moderator' and status = 'active' $$;
+  select id, msg, link from profiles where role in ('moderator','admin') and status = 'active' $$;
+
+create function public.notify_admins(msg text, link text) returns void
+language sql security definer set search_path = public as $$
+  insert into notifications (user_id, text, href)
+  select id, msg, link from profiles where role = 'admin' and status = 'active' $$;
 
 create function public.idea_fp(t text, s text, b text, at timestamptz) returns text
 language sql immutable as $$
@@ -781,22 +812,87 @@ end $$;
 create trigger reports_bi before insert on public.reports for each row execute function public.reports_before_insert();
 create trigger reports_ai after insert on public.reports for each row execute function public.reports_after_insert();
 
-create function public.ban_user(uid uuid, reason text) returns void
+-- Moderators decide; an admin approves. A moderator's decision on a report, a ban or a
+-- lifted ban becomes a request in admin_requests and changes nothing until an admin approves it.
+-- An admin's own decisions take effect straight away.
+
+-- These three carry out a decision. Only the functions below call them; the browser can't.
+create function public.apply_ban(uid uuid, reason text) returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  if not is_mod() then raise exception 'Only moderators can ban accounts'; end if;
-  if uid = auth.uid() then raise exception 'You can''t ban yourself'; end if;
+  if exists (select 1 from profiles where id = uid and role = 'admin') then raise exception 'Admins can''t be banned'; end if;
   update profiles set status = 'banned', ban_reason = coalesce(nullif(trim(reason), ''), 'Banned by Trust & Safety'), banned_at = now() where id = uid;
   perform notify(uid, 'Your account has been banned', '#safety');
 end $$;
 
-create function public.unban_user(uid uuid) returns void
+create function public.apply_unban(uid uuid) returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  if not is_mod() then raise exception 'Only moderators can lift bans'; end if;
   update profiles set status = 'active', ban_reason = null, banned_at = null where id = uid;
   update private_profiles set flag_cleared = true where id = uid;
   perform notify(uid, 'Your appeal was accepted and your ban was lifted', '#safety');
+end $$;
+
+create function public.apply_report(rid uuid, action text, note text) returns void
+language plpgsql security definer set search_path = public as $$
+declare r reports;
+begin
+  select * into r from reports where id = rid for update;
+  if r.status <> 'open' then raise exception 'This report is already decided'; end if;
+  update reports set status = case action when 'dismiss' then 'dismissed' when 'warn' then 'warned' else 'banned' end,
+                     decision = nullif(trim(note), ''), decided_at = now() where id = rid;
+  if action = 'ban' then
+    perform apply_ban(r.target_id, coalesce(nullif(trim(note), ''), 'Banned after a report'));
+    if r.idea_id is not null then update ideas set removed = true where id = r.idea_id; end if;
+  elsif action = 'warn' then
+    update private_profiles set warnings = warnings + 1 where id = r.target_id;
+    perform notify(r.target_id, 'Trust & Safety warning: ' || coalesce(nullif(trim(note), ''), 'please review the community rules'), '#safety');
+  end if;
+  perform notify(r.by_id, format('Your report about %s was %s', name_of(r.target_id),
+                 case action when 'dismiss' then 'dismissed' when 'warn' then 'upheld with a warning' else 'upheld with a ban' end), '#safety');
+end $$;
+
+-- What a request asks for, in words: "ban Kai Mercer after a report".
+create function public.request_text(q public.admin_requests) returns text
+language sql stable security definer set search_path = public as $$
+  select case q.kind
+    when 'ban' then 'ban ' || name_of(q.target_id)
+    when 'unban' then 'lift ' || name_of(q.target_id) || '’s ban'
+    else case q.action when 'dismiss' then 'dismiss the report about ' || name_of(q.target_id)
+                       else q.action || ' ' || name_of(q.target_id) || ' after a report' end end $$;
+
+create function public.ask_admin(k text, rid uuid, uid uuid, act text, why text) returns text
+language plpgsql security definer set search_path = public as $$
+declare q admin_requests;
+begin
+  if exists (select 1 from admin_requests where status = 'pending' and (report_id = rid or (k <> 'report' and kind = k and target_id = uid))) then
+    raise exception 'This is already waiting for the admin''s approval';
+  end if;
+  insert into admin_requests (kind, report_id, target_id, action, note, by_id)
+  values (k, rid, uid, act, nullif(trim(why), ''), auth.uid()) returning * into q;
+  perform notify_admins(format('%s asks to %s', name_of(auth.uid()), request_text(q)), '#safety');
+  return 'requested';
+end $$;
+
+-- Each returns 'done' when it took effect (an admin) or 'requested' when it waits for one (a moderator).
+create function public.ban_user(uid uuid, reason text) returns text
+language plpgsql security definer set search_path = public as $$
+begin
+  if not is_mod() then raise exception 'Only moderators can ban accounts'; end if;
+  if uid = auth.uid() then raise exception 'You can''t ban yourself'; end if;
+  if exists (select 1 from profiles where id = uid and role = 'admin') then raise exception 'Admins can''t be banned'; end if;
+  if not exists (select 1 from profiles where id = uid and status = 'active') then raise exception 'This account is already banned'; end if;
+  if is_admin() then perform apply_ban(uid, reason); return 'done'; end if;
+  return ask_admin('ban', null, uid, null, coalesce(nullif(trim(reason), ''), 'Banned by Trust & Safety'));
+end $$;
+
+create function public.unban_user(uid uuid) returns text
+language plpgsql security definer set search_path = public as $$
+begin
+  if not is_mod() then raise exception 'Only moderators can lift bans'; end if;
+  if not exists (select 1 from profiles where id = uid and status = 'banned') then raise exception 'This account isn''t banned'; end if;
+  if is_admin() then perform apply_unban(uid); return 'done'; end if;
+  return ask_admin('unban', null, uid, null, null);
 end $$;
 
 create function public.clear_flag(uid uuid) returns void
@@ -807,25 +903,43 @@ begin
   perform notify(uid, 'Trust & Safety warning: your collaboration feedback is low. Another low rating may lead to a ban.', '#safety');
 end $$;
 
-create function public.decide_report(rid uuid, action text, note text) returns void
+create function public.decide_report(rid uuid, action text, note text) returns text
 language plpgsql security definer set search_path = public as $$
 declare r reports;
 begin
   if not is_mod() then raise exception 'Only moderators can decide reports'; end if;
-  select * into r from reports where id = rid for update;
+  select * into r from reports where id = rid;
+  if r.id is null then raise exception 'Report not found'; end if;
   if r.status <> 'open' then raise exception 'This report is already decided'; end if;
   if action not in ('dismiss','warn','ban') then raise exception 'Unknown decision'; end if;
-  update reports set status = case action when 'dismiss' then 'dismissed' when 'warn' then 'warned' else 'banned' end,
-                     decision = nullif(trim(note), ''), decided_at = now() where id = rid;
-  if action = 'ban' then
-    perform ban_user(r.target_id, coalesce(nullif(trim(note), ''), 'Banned after a report'));
-    if r.idea_id is not null then update ideas set removed = true where id = r.idea_id; end if;
-  elsif action = 'warn' then
-    update private_profiles set warnings = warnings + 1 where id = r.target_id;
-    perform notify(r.target_id, 'Trust & Safety warning: ' || coalesce(nullif(trim(note), ''), 'please review the community rules'), '#safety');
+  if action = 'ban' and exists (select 1 from profiles where id = r.target_id and role = 'admin') then raise exception 'Admins can''t be banned'; end if;
+  if not is_admin() then return ask_admin('report', rid, r.target_id, action, note); end if;
+  -- An admin deciding directly closes a moderator's request about the same report.
+  perform notify(q.by_id, format('The admin decided the report about %s directly, so your request was closed', name_of(r.target_id)), '#safety')
+     from admin_requests q where q.report_id = rid and q.status = 'pending';
+  update admin_requests set status = 'declined', admin_note = 'The admin decided this report directly', decided_by = auth.uid(), decided_at = now()
+   where report_id = rid and status = 'pending';
+  perform apply_report(rid, action, note);
+  return 'done';
+end $$;
+
+create function public.decide_request(qid uuid, ok boolean, note text) returns void
+language plpgsql security definer set search_path = public as $$
+declare q admin_requests;
+begin
+  if not is_admin() then raise exception 'Only an admin can approve this'; end if;
+  select * into q from admin_requests where id = qid for update;
+  if q.id is null or q.status <> 'pending' then raise exception 'This request is already decided'; end if;
+  if ok then
+    if q.kind = 'report' then perform apply_report(q.report_id, q.action, q.note);
+    elsif q.kind = 'ban' then perform apply_ban(q.target_id, q.note);
+    else perform apply_unban(q.target_id);
+    end if;
   end if;
-  perform notify(r.by_id, format('Your report about %s was %s', name_of(r.target_id),
-                 case action when 'dismiss' then 'dismissed' when 'warn' then 'upheld with a warning' else 'upheld with a ban' end), '#safety');
+  update admin_requests set status = case when ok then 'approved' else 'declined' end, admin_note = nullif(trim(decide_request.note), ''),
+                            decided_by = auth.uid(), decided_at = now() where id = qid;
+  perform notify(q.by_id, format('The admin %s your request to %s%s', case when ok then 'approved' else 'declined' end,
+                 request_text(q), coalesce('. ' || nullif(trim(note), ''), '')), '#safety');
 end $$;
 
 create function public.review_idea(iid uuid, verdict text, note text) returns void
@@ -1069,6 +1183,7 @@ alter table public.project_files enable row level security;
 alter table public.project_tools enable row level security;
 alter table public.ratings enable row level security;
 alter table public.reports enable row level security;
+alter table public.admin_requests enable row level security;
 alter table public.guardian_requests enable row level security;
 alter table public.calls enable row level security;
 alter table public.interests enable row level security;
@@ -1136,6 +1251,9 @@ create policy "reporter or moderator" on public.reports for select to authentica
 create policy "report" on public.reports for insert to authenticated
   with check (by_id = auth.uid() and is_active(auth.uid()) and target_id <> auth.uid());
 
+-- Requests are made and decided only through the functions above.
+create policy "moderators and admins" on public.admin_requests for select to authenticated using (is_mod());
+
 create policy "minor, guardian or moderator" on public.guardian_requests for select to authenticated
   using (minor_id = auth.uid() or guardian_id = auth.uid() or is_mod());
 
@@ -1168,7 +1286,7 @@ revoke all on all tables in schema public from anon, authenticated;
 grant select on public.profiles, public.profile_cards, public.socials, public.connections, public.ideas, public.idea_versions,
   public.contributions, public.comments, public.projects, public.project_members, public.project_posts, public.project_log,
   public.project_files, public.project_tools, public.ratings, public.calls, public.interests to anon, authenticated;
-grant select on public.private_profiles, public.shares, public.reports, public.guardian_requests, public.pitches, public.notifications to authenticated;
+grant select on public.private_profiles, public.shares, public.reports, public.admin_requests, public.guardian_requests, public.pitches, public.notifications to authenticated;
 grant insert on public.ideas, public.contributions, public.comments, public.project_posts, public.project_log, public.project_files,
   public.project_tools, public.ratings, public.reports, public.calls, public.interests to authenticated;
 grant update (name, bio, location, domains, skills, fin_type) on public.profiles to authenticated;
@@ -1178,7 +1296,7 @@ grant delete on public.comments, public.project_files, public.project_tools, pub
 
 revoke execute on all functions in schema public from public, anon, authenticated;
 grant execute on function
-  public.try_uuid(text), public.is_active(uuid), public.is_mod(), public.is_minor(uuid), public.guardian_of(uuid),
+  public.try_uuid(text), public.is_active(uuid), public.is_mod(), public.is_admin(), public.is_minor(uuid), public.guardian_of(uuid),
   public.is_guardian_of(uuid), public.can_act(), public.crosses_age(uuid, uuid), public.in_network(uuid, uuid),
   public.idea_visible(public.ideas), public.idea_visible_id(uuid), public.contrib_visible(public.contributions),
   public.is_member(uuid, uuid), public.project_visible(uuid), public.project_active(uuid), public.socials_visible(uuid),
@@ -1188,6 +1306,7 @@ grant execute on function
   public.link_my_minors(), public.accept_contribution(uuid), public.decline_contribution(uuid), public.ask_credit(uuid, uuid),
   public.flag_strong_match(uuid, uuid), public.create_project(uuid, text, text, text), public.complete_project(uuid),
   public.ban_user(uuid, text), public.unban_user(uuid), public.clear_flag(uuid), public.decide_report(uuid, text, text),
+  public.decide_request(uuid, boolean, text),
   public.review_idea(uuid, text, text), public.connect_with(uuid), public.share_contact(uuid), public.add_social(text, text),
   public.resolve_guardian(uuid, boolean), public.review_share(uuid, boolean, text), public.respond_interest(uuid, boolean), public.send_pitch(uuid, uuid, uuid, text),
   public.flagged(uuid)
@@ -1201,7 +1320,7 @@ declare t text;
 begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
     foreach t in array array['ideas','contributions','comments','projects','project_members','project_posts','project_log',
-                             'project_files','project_tools','ratings','reports','guardian_requests','interests','pitches',
+                             'project_files','project_tools','ratings','reports','admin_requests','guardian_requests','interests','pitches',
                              'notifications','connections','shares','socials','calls','profiles','private_profiles','idea_versions'] loop
       execute format('alter publication supabase_realtime add table public.%I', t);
     end loop;

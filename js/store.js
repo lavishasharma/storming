@@ -130,7 +130,8 @@ function seed() {
     U({id:'u16', name:'Halden & Cole', handle:'haldencole', role:'financer', finType:'Law firm', location:'London', domains:['law','music','movies','business'], bio:'Entertainment and IP firm. Our pro bono desk reviews collaboration agreements for free.',
       calls:[{id:'k5', title:'Free IP review for collaborations', budget:'Pro bono legal review', deadline:inDays(90), domains:['law','music','movies','business'], detail:'We review your compatibility form, ownership split and option agreements before you sign.'}]}),
     U({id:'u17', name:'Studio Kaleido', handle:'kaleido', role:'financer', finType:'Agency', location:'Amsterdam', domains:['art','fashion'], bio:'Creative agency pairing young designers with brands that pay for real projects.',
-      calls:[{id:'k6', title:'Sustainable fashion brand partnerships', budget:'Materials plus a paid lookbook', deadline:inDays(45), domains:['fashion','art'], detail:'Upcycling and repair projects. Supervised members can apply with their guardian.'}]})
+      calls:[{id:'k6', title:'Sustainable fashion brand partnerships', budget:'Materials plus a paid lookbook', deadline:inDays(45), domains:['fashion','art'], detail:'Upcycling and repair projects. Supervised members can apply with their guardian.'}]}),
+    U({id:'u18', name:'Storming Admin', handle:'admin', role:'admin', bio:'Has the final say on report decisions and bans. Moderators’ decisions wait here for approval.'})
   ];
   users.find(u => u.id === 'u5').joinedAt = ago(30);
 
@@ -283,7 +284,14 @@ function seed() {
   const reports = [
     {id:'x1', by:'u1', target:'u9', ideaId:'i7', originalId:'i1', reason:'theft', details:'Reposted my lighthouse script idea with the names changed.', status:'banned', at:ago(19), decidedAt:ago(18),
       decision:'Confirmed. Same premise, structure and wording, filed six days after the original. Permanent ban.'},
-    {id:'x2', by:'u2', target:'u12', ideaId:'i6', originalId:'i2', reason:'theft', details:'Almost word for word my clinic triage idea, now pitched as a paid product.', status:'open', at:ago(2)}
+    {id:'x2', by:'u2', target:'u12', ideaId:'i6', originalId:'i2', reason:'theft', details:'Almost word for word my clinic triage idea, now pitched as a paid product.', status:'open', at:ago(2)},
+    {id:'x3', by:'u4', target:'u8', reason:'spam', details:'Sent me and at least a dozen others the same copy-pasted “exclusive offer” in one afternoon.', status:'open', at:ago(1)}
+  ];
+
+  /* moderators' decisions on reports and bans wait for the admin */
+  const approvals = [
+    {id:'q1', kind:'report', reportId:'x3', target:'u8', action:'warn', note:'Same offer sent to 14 people in one day. A first warning about mass messages.', by:'u11', status:'pending', at:ago(0,3)},
+    {id:'q0', kind:'report', reportId:'x1', target:'u9', action:'ban', note:'Confirmed. Same premise, structure and wording, filed six days after the original. Permanent ban.', by:'u11', status:'approved', at:ago(18,5), decidedAt:ago(18), decidedBy:'u18'}
   ];
 
   const guardian = [
@@ -308,22 +316,24 @@ function seed() {
     {to:'u10', text:'Sam asked to send a contribution to an adult’s idea', href:'#safety', at:ago(0,8)},
     {to:'u10', text:'Sam asked to share contact details with Elena Voss', href:'#safety', at:ago(1,3)},
     {to:'u11', text:'New theft report: Arjun Rao about Jordan Blake', href:'#safety', at:ago(2)},
-    {to:'u11', text:'A supervised member’s post is waiting for review', href:'#safety', at:ago(0,5)}
+    {to:'u11', text:'A supervised member’s post is waiting for review', href:'#safety', at:ago(0,5)},
+    {to:'u18', text:'Storming Trust & Safety asks to warn Tidewater Records after a report', href:'#safety', at:ago(0,3)}
   ].map((n, k) => Object.assign({id:'n' + k, read:false}, n));
 
-  return {v:1, meId:'u1', users, ideas, contributions, comments, projects, ratings, reports, guardian, interests, notes, pitches:[], shares:[]};
+  return {v:2, meId:'u1', users, ideas, contributions, comments, projects, ratings, reports, approvals, guardian, interests, notes, pitches:[], shares:[]};
 }
 
 /* ---------- persistence ---------- */
 const KEY = 'storming-demo-v1';
 S.load = () => {
-  try { const raw = localStorage.getItem(KEY); if (raw) { S.db = JSON.parse(raw); if (S.db && S.db.v === 1) return; } } catch (e) {}
+  /* sample data saved by an older version of the demo starts over */
+  try { const raw = localStorage.getItem(KEY); if (raw) { S.db = JSON.parse(raw); if (S.db && S.db.v === 2) return; } } catch (e) {}
   S.db = seed(); S.save();
 };
 S.save = () => { try { localStorage.setItem(KEY, JSON.stringify(S.db)); return true; } catch (e) { return false; } };
 S.reset = () => { S.db = seed(); S.save(); };
 S.uid = p => p + Date.now().toString(36).slice(-5) + Math.random().toString(36).slice(2, 5);
-S.empty = () => ({v:1, meId:null, users:[], ideas:[], contributions:[], comments:[], projects:[], ratings:[], reports:[], guardian:[], interests:[], notes:[], pitches:[], shares:[]});
+S.empty = () => ({v:2, meId:null, users:[], ideas:[], contributions:[], comments:[], projects:[], ratings:[], reports:[], approvals:[], guardian:[], interests:[], notes:[], pitches:[], shares:[]});
 S.blankForm = () => ({skills:[], hours:3, mode:'remote', location:'', ownership:'credit', share:10, nda:false, minors:false, terms:'', questions:[]});
 
 /* ---------- one entry point for every change ---------- */
@@ -359,7 +369,9 @@ S.age = u => {
 };
 /* live profiles carry a `minor` flag; birth dates stay private */
 S.isMinor = u => !!u && u.role === 'creator' && ('minor' in u ? !!u.minor : S.age(u) !== null && S.age(u) < 18);
-S.isMod = u => !!u && u.role === 'moderator';
+/* admins can do everything moderators can, and approve moderators' decisions on reports and bans */
+S.isMod = u => !!u && (u.role === 'moderator' || u.role === 'admin');
+S.isAdmin = u => !!u && u.role === 'admin';
 S.isFin = u => !!u && u.role === 'financer';
 S.isGuardianOf = (g, minorId) => !!g && S.user(minorId)?.guardianId === g.id;
 S.minorsOf = g => S.db.users.filter(u => u.guardianId === g.id);
@@ -441,7 +453,8 @@ S.compat = (form, ans, user) => {
 
 /* ---------- mutations ---------- */
 S.notify = (to, text, href) => { if (to) S.db.notes.unshift({id:S.uid('n'), to, text, href, at:Date.now(), read:false}); };
-S.notifyMods = (text, href) => S.db.users.filter(u => u.role === 'moderator' && u.status === 'active').forEach(u => S.notify(u.id, text, href));
+S.notifyMods = (text, href) => S.db.users.filter(u => S.isMod(u) && u.status === 'active').forEach(u => S.notify(u.id, text, href));
+S.notifyAdmins = (text, href) => S.db.users.filter(u => S.isAdmin(u) && u.status === 'active').forEach(u => S.notify(u.id, text, href));
 /* a supervised member whose guardian declined the account keeps private drafts only */
 S.declined = u => S.isMinor(u) && u.supervision === 'declined';
 /* minors' requests made before their guardian joins wait without a guardianId */
@@ -498,7 +511,7 @@ S.addIdea = (me, data) => {
   const i = Object.assign({id:S.uid('i'), authorId:me.id, createdAt:Date.now(), status:'open', circle:[], credits:[], review:null}, data);
   i.versions = [{at:i.createdAt, note:'Filed'}];
   i.fp = S.fingerprint(i, i.createdAt);
-  if (S.isMinor(me) && i.visibility !== 'private') { i.review = 'pending'; S.notify('u11', `A supervised member’s post is waiting for review`, '#safety'); S.notify(me.guardianId, `${me.name} posted “${i.title}”. It’s waiting for review.`, '#idea-' + i.id); }
+  if (S.isMinor(me) && i.visibility !== 'private') { i.review = 'pending'; S.notifyMods(`A supervised member’s post is waiting for review`, '#safety'); S.notify(me.guardianId, `${me.name} posted “${i.title}”. It’s waiting for review.`, '#idea-' + i.id); }
   S.db.ideas.unshift(i);
   return i;
 };
@@ -536,23 +549,42 @@ S.createProject = (i, {title, visibility, desc}) => {
 
 S.rate = (from, to, projectId, stars, text) => {
   S.db.ratings.push({id:S.uid('r'), from, to, projectId, stars:+stars, text, at:Date.now()});
-  if (S.flagged(to)) S.notify('u11', `${S.user(to).name} dropped below 2.5 average feedback`, '#safety');
+  if (S.flagged(to)) S.notifyMods(`${S.user(to).name} dropped below 2.5 average feedback`, '#safety');
 };
 
 S.report = (by, data) => {
   const r = Object.assign({id:S.uid('x'), by, status:'open', at:Date.now()}, data);
   S.db.reports.unshift(r);
-  S.notify('u11', `New report: ${S.REPORT_REASONS[r.reason]} (${S.user(r.target).name})`, '#safety');
+  S.notifyMods(`New report: ${S.REPORT_REASONS[r.reason]} (${S.user(r.target).name})`, '#safety');
   return r;
 };
-S.decide = (rid, action, note) => {
-  const r = S.db.reports.find(x => x.id === rid); if (!r) return;
+
+/* Moderators decide; an admin approves. These carry out a decision once it's final
+   (data.js decides whether it's final yet, like the database does live). */
+S.applyReport = (r, action, note) => {
   const t = S.user(r.target);
   r.status = action === 'dismiss' ? 'dismissed' : action === 'warn' ? 'warned' : 'banned';
   r.decidedAt = Date.now(); r.decision = note;
-  if (action === 'ban') S.ban(t.id, note || `Banned after report: ${S.REPORT_REASONS[r.reason]}`);
+  if (action === 'ban') { S.ban(t.id, note || `Banned after report: ${S.REPORT_REASONS[r.reason]}`); if (r.ideaId && S.idea(r.ideaId)) S.idea(r.ideaId).removed = true; }
   if (action === 'warn') { t.warnings = (t.warnings || 0) + 1; S.notify(t.id, `Trust & Safety warning: ${note || S.REPORT_REASONS[r.reason]}`, '#safety'); }
-  S.notify(r.by, `Your report about ${t.name} was ${r.status}`, '#safety');
+  S.notify(r.by, `Your report about ${t.name} was ${action === 'dismiss' ? 'dismissed' : action === 'warn' ? 'upheld with a warning' : 'upheld with a ban'}`, '#safety');
 };
 S.ban = (uid, reason) => { const u = S.user(uid); u.status = 'banned'; u.banReason = reason; u.bannedAt = Date.now(); S.notify(uid, 'Your account has been banned', '#safety'); };
+S.unban = uid => { const u = S.user(uid); u.status = 'active'; u.banReason = ''; u.flagCleared = true; S.notify(u.id, 'Your appeal was accepted and your ban was lifted', '#safety'); };
+
+/* what a moderator asks the admin to approve, in words: "ban Kai Mercer after a report" */
+S.approvalText = q => {
+  const n = S.user(q.target)?.name || 'someone';
+  return q.kind === 'ban' ? `ban ${n}` : q.kind === 'unban' ? `lift ${n}’s ban`
+    : q.action === 'dismiss' ? `dismiss the report about ${n}` : `${q.action} ${n} after a report`;
+};
+S.pendingApproval = (kind, key, val) => S.db.approvals.find(q => q.status === 'pending' && q.kind === kind && q[key] === val);
+S.askAdmin = (me, o) => {
+  if (o.kind === 'report' ? S.pendingApproval('report', 'reportId', o.reportId) : S.pendingApproval(o.kind, 'target', o.target))
+    throw new Error('This is already waiting for the admin’s approval.');
+  const q = Object.assign({id:S.uid('q'), by:me.id, status:'pending', at:Date.now()}, o);
+  S.db.approvals.unshift(q);
+  S.notifyAdmins(`${me.name} asks to ${S.approvalText(q)}`, '#safety');
+  return 'requested';
+};
 }

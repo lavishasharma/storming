@@ -44,7 +44,7 @@ A.ptab = el => { ui.ptab = el.dataset.id; render(); $(`.tabs [data-id="${el.data
 A['clear-filters'] = () => { Object.assign(ui, {dom:'all', q:'', scope:'all', sort:'new'}); render(); };
 
 /* ---------- ideas ---------- */
-A['new-idea'] = () => { const me = S.me(); if (S.isFin(me)) return callModal(); if (S.isMod(me)) return toast('Moderator accounts don’t post ideas.'); ideaModal(); };
+A['new-idea'] = () => { const me = S.me(); if (S.isFin(me)) return callModal(); if (S.isMod(me)) return toast(`${S.isAdmin(me) ? 'Admin' : 'Moderator'} accounts don’t post ideas.`); ideaModal(); };
 A['edit-idea'] = el => ideaModal(S.idea(el.dataset.id));
 
 function ideaModal(i) {
@@ -52,7 +52,7 @@ function ideaModal(i) {
   const f = i ? i.form : {skills:[], hours:3, mode:'remote', location:'', ownership:'credit', share:10, nda:false, minors:S.isMinor(me), terms:'', questions:[]};
   const qs = f.questions.map(q => ({...q}));
   const pick = [...me.network.map(S.user), ...S.db.users.filter(u => !me.network.includes(u.id))]
-    .filter(u => u && u.id !== me.id && u.status === 'active' && u.role !== 'moderator' && !S.crossesAge(me, u));
+    .filter(u => u && u.id !== me.id && u.status === 'active' && !S.isMod(u) && !S.crossesAge(me, u));
   const m = openModal(`${mhead(ed ? 'Edit idea' : 'Share an idea', ed ? 'Changes are saved as a new version. The original filing time and fingerprint stay on the record.' : 'It’s timestamped and fingerprinted the moment you file it.')}
     <form id="ideaf" novalidate>
       ${S.isMinor(me) ? `<div class="note warn">${ic('shield')}<span>Posts from supervised members are reviewed by Trust & Safety before anyone else sees them, unless you keep them private. Your guardian is told when you post.</span></div>` : ''}
@@ -220,15 +220,32 @@ A.report = el => {
     run('report', [{target:t.id, ideaId:ideaId || null, originalId:fd.get('reason') === 'theft' ? (fd.get('orig') || null) : null, reason:fd.get('reason'), details:fd.get('details').trim()}],
       'Report sent to Trust & Safety', {form, close:true}); };
 };
+/* A moderator's decision on a report, a ban or a lifted ban goes to the admin ('requested');
+   an admin's own decision takes effect straight away. */
+const BAN_EFFECT = 'Their ideas and profile are hidden and they can’t post. They can appeal once within 30 days.';
+const ADMIN_NEXT = 'The admin approves it before anything changes.';
+const toAdmin = done => r => r === 'requested' ? 'Sent to the admin for approval' : done;
+const banBox = (u, why, doIt) => S.isAdmin(S.me())
+  ? confirmBox(`Ban ${u.name}?`, why, 'Ban', doIt, true)
+  : confirmBox(`Ask the admin to ban ${u.name}?`, `${why} ${ADMIN_NEXT}`, 'Send to the admin', doIt, true);
 F.decide = (form, sub) => {
-  const a = sub?.value || 'dismiss', r = S.db.reports.find(x => x.id === form.dataset.id), note = form.note.value.trim();
-  const doIt = () => run('decide', [r.id, a, note], a === 'ban' ? `${S.user(r.target).name} banned` : a === 'warn' ? 'Warning sent' : 'Report dismissed', {form});
-  a === 'ban' ? confirmBox(`Ban ${S.user(r.target).name}?`, 'Their ideas and profile are hidden and they can’t post. They can appeal once within 30 days.', 'Ban', doIt, true) : doIt();
+  const a = sub?.value || 'dismiss', r = S.db.reports.find(x => x.id === form.dataset.id), note = form.note.value.trim(), t = S.user(r.target);
+  const doIt = () => run('decide', [r.id, a, note], toAdmin(a === 'ban' ? `${t.name} banned` : a === 'warn' ? 'Warning sent' : 'Report dismissed'), {form});
+  a === 'ban' ? banBox(t, BAN_EFFECT, doIt) : doIt();
 };
 F.review = (form, sub) => { const v = sub?.value || 'approved'; run('review', [form.dataset.id, v, form.note.value.trim()], v === 'approved' ? 'Post approved' : 'Post not approved', {form}); };
-A['ban-user'] = el => { const u = S.user(el.dataset.id); confirmBox(`Ban ${u.name}?`, 'Their average feedback is below 2.5 across three or more collaborations.', 'Ban', () => run('ban', [u.id, 'Average feedback below 2.5 across three or more collaborations.'], `${u.name} banned`), true); };
+A['ban-user'] = el => { const u = S.user(el.dataset.id), why = 'Average feedback below 2.5 across three or more collaborations.';
+  banBox(u, 'Their average feedback is below 2.5 across three or more collaborations.', () => run('ban', [u.id, why], toAdmin(`${u.name} banned`))); };
 A['clear-flag'] = el => run('clearFlag', [el.dataset.id], 'Warning sent');
-A.unban = el => { const u = S.user(el.dataset.id); confirmBox(`Lift ${u.name}’s ban?`, 'Only after a successful appeal. Their content becomes visible again.', 'Lift ban', () => run('unban', [u.id], 'Ban lifted')); };
+A.unban = el => { const u = S.user(el.dataset.id), doIt = () => run('unban', [u.id], toAdmin('Ban lifted'));
+  S.isAdmin(S.me()) ? confirmBox(`Lift ${u.name}’s ban?`, 'Only after a successful appeal. Their content becomes visible again.', 'Lift ban', doIt)
+    : confirmBox(`Ask the admin to lift ${u.name}’s ban?`, `Only after a successful appeal. ${ADMIN_NEXT}`, 'Send to the admin', doIt); };
+/* the admin approves or declines a moderator's request */
+F.approval = (form, sub) => {
+  const ok = (sub?.value || 'yes') === 'yes', q = S.db.approvals.find(x => x.id === form.dataset.id), note = form.note.value.trim();
+  const doIt = () => run('approve', [q.id, ok, note], ok ? `Approved: ${S.approvalText(q)}` : `Declined. ${S.user(q.by)?.name || 'The moderator'} is told`, {form});
+  ok && (q.kind === 'ban' || q.action === 'ban') ? confirmBox(`Ban ${S.user(q.target).name}?`, BAN_EFFECT, 'Approve the ban', doIt, true) : doIt();
+};
 
 /* ---------- guardians ---------- */
 A['g-yes'] = el => { const g = S.db.guardian.find(x => x.id === el.dataset.id);

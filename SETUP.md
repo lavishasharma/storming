@@ -2,7 +2,7 @@
 
 Storming runs as a static site on GitHub Pages. For real accounts and shared data it uses [Supabase](https://supabase.com): a hosted Postgres database with sign-in, file storage and live updates. The free plan is enough to start.
 
-All of Storming's rules live in the database, in `supabase/schema.sql`: who can see an idea, guardian approval for members aged 14 to 17, moderator powers and bans. The page can't bypass them.
+All of Storming's rules live in the database, in `supabase/schema.sql`: who can see an idea, guardian approval for members aged 14 to 17, moderator powers, the admin's approvals and bans. The page can't bypass them.
 
 ## 1. Create the project
 
@@ -15,6 +15,8 @@ All of Storming's rules live in the database, in `supabase/schema.sql`: who can 
 2. Paste the whole of `supabase/schema.sql` and click **Run**. It should finish with "Success. No rows returned".
 
 Run it once, on a new project. Running it a second time fails because the tables already exist.
+
+**Already created your database before admins were added?** Don't run `schema.sql` again. Instead, paste and run `supabase/updates/admin-approvals.sql` once, the same way. It adds the admin role and the approval queue, and keeps all your data. Until you run it, the live site works as before: moderators' decisions take effect straight away.
 
 ## 3. Set the sign-in links
 
@@ -44,15 +46,17 @@ window.STORMING_CONFIG = {
 
 The anon key is meant to be public, and the database rules protect the data. **Never** paste the `service_role` or secret key anywhere in the site: it bypasses every rule.
 
-## 5. Make yourself a moderator
+## 5. Make yourself the admin
 
-Nobody can sign up as a moderator. Join on the site with your own account, then run this in the SQL Editor with your handle:
+Nobody can sign up as an admin or a moderator. Join on the site with your own account, then run this in the SQL Editor with your handle:
 
 ```sql
-update public.profiles set role = 'moderator' where handle = 'yourhandle';
+update public.profiles set role = 'admin' where handle = 'yourhandle';
 ```
 
-Moderators see reports, supervised members' posts waiting for review, contact sharing waiting for a check, low-feedback accounts and bans on the Trust & safety page.
+The admin has the final say. Moderators' decisions on reports, bans and lifted bans wait on the admin's Trust & safety page until the admin approves or declines them. The admin's own decisions take effect straight away, and the admin can do everything a moderator can.
+
+To add a moderator, run the same with `'moderator'` and their handle. Moderators see reports, supervised members' posts waiting for review, contact sharing waiting for a check, low-feedback accounts and bans on the Trust & safety page. They approve posts and contact sharing themselves; their decisions on reports and bans go to the admin.
 
 ## 6. Publish
 
@@ -76,4 +80,4 @@ Commit and push. GitHub Pages serves the new version within a minute or two.
 - **Files** are up to 10 MB each. Only people who can see the project can open them. Bigger files belong in a connected tool such as Google Drive or GitHub.
 - **Idea ID** compares a new idea with the ideas its author can see. Other people's private drafts aren't checked.
 - **Page size**: each visit loads up to 1,000 rows per table. That's plenty for a young community; a large one would need paging.
-- **Testing the rules**: `supabase/tests/rules.sql` checks `supabase/schema.sql` 162 ways on PostgreSQL 16: sign-up ages, private ideas, guardian approvals, Trust & Safety checks on contact sharing, guardians who join late, contributions, projects and files, reports and bans, financers and notifications. GitHub runs it on every push; the README says how to run it yourself.
+- **Testing the rules**: `supabase/tests/rules.sql` checks `supabase/schema.sql` 191 ways on PostgreSQL 16: sign-up ages, private ideas, guardian approvals, Trust & Safety checks on contact sharing, guardians who join late, contributions, projects and files, reports, bans and the admin's approvals, financers and notifications. GitHub runs it on every push; the README says how to run it yourself.

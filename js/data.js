@@ -49,18 +49,58 @@ Demo.comment = (ideaId, text) => {
   const a = S.user(i.authorId); if (a.guardianId && a.guardianId !== m.id && m.id !== a.id) S.notify(a.guardianId, `${m.name} commented on ${a.name}’s idea`, '#idea-' + i.id);
 };
 
-/* moderation */
+/* moderation: a moderator's decision on a report, a ban or a lifted ban waits for the admin
+   ('requested'); an admin's own decision takes effect straight away ('done') */
+const staff = () => { const m = me(); if (!S.isMod(m) || m.status !== 'active') throw new Error('Only moderators can do this.'); return m; };
+const noAdminBan = uid => { if (S.isAdmin(S.user(uid))) throw new Error('Admins can’t be banned.'); };
 Demo.report = o => { S.report(me().id, o); };
-Demo.decide = (rid, action, note) => { const r = S.db.reports.find(x => x.id === rid); S.decide(rid, action, note); if (action === 'ban' && r.ideaId) S.idea(r.ideaId).removed = true; };
+Demo.decide = (rid, action, note) => {
+  const m = staff(), r = S.db.reports.find(x => x.id === rid);
+  if (!r || r.status !== 'open') throw new Error('This report is already decided.');
+  if (action === 'ban') noAdminBan(r.target);
+  if (!S.isAdmin(m)) return S.askAdmin(m, {kind:'report', reportId:rid, target:r.target, action, note});
+  const q = S.pendingApproval('report', 'reportId', rid);
+  if (q) {
+    Object.assign(q, {status:'declined', adminNote:'The admin decided this report directly', decidedAt:Date.now(), decidedBy:m.id});
+    S.notify(q.by, `The admin decided the report about ${S.user(r.target).name} directly, so your request was closed`, '#safety');
+  }
+  S.applyReport(r, action, note);
+  return 'done';
+};
 Demo.review = (ideaId, v, note) => {
   const i = S.idea(ideaId), a = S.user(i.authorId);
   i.review = v; i.reviewNote = note;
   S.notify(a.id, v === 'approved' ? `“${i.title}” was approved and is now visible` : `“${i.title}” wasn’t approved. ${note}`, '#idea-' + i.id);
   if (a.guardianId) S.notify(a.guardianId, `Trust & Safety ${v === 'approved' ? 'approved' : 'did not approve'} ${a.name}’s post`, '#idea-' + i.id);
 };
-Demo.ban = (uid, reason) => S.ban(uid, reason);
+Demo.ban = (uid, reason) => {
+  const m = staff();
+  if (uid === m.id) throw new Error('You can’t ban yourself.');
+  noAdminBan(uid);
+  if (S.user(uid).status !== 'active') throw new Error('This account is already banned.');
+  if (!S.isAdmin(m)) return S.askAdmin(m, {kind:'ban', target:uid, note:reason});
+  S.ban(uid, reason); return 'done';
+};
 Demo.clearFlag = uid => { const u = S.user(uid); u.flagCleared = true; u.warnings = (u.warnings || 0) + 1; S.notify(u.id, 'Trust & Safety warning: your collaboration feedback is low. Another low rating may lead to a ban.', '#safety'); };
-Demo.unban = uid => { const u = S.user(uid); u.status = 'active'; u.banReason = ''; u.flagCleared = true; S.notify(u.id, 'Your appeal was accepted and your ban was lifted', '#safety'); };
+Demo.unban = uid => {
+  const m = staff();
+  if (S.user(uid).status !== 'banned') throw new Error('This account isn’t banned.');
+  if (!S.isAdmin(m)) return S.askAdmin(m, {kind:'unban', target:uid});
+  S.unban(uid); return 'done';
+};
+/* the admin approves or declines a moderator's request */
+Demo.approve = (qid, ok, note) => {
+  const m = me(), q = S.db.approvals.find(x => x.id === qid);
+  if (!S.isAdmin(m)) throw new Error('Only an admin can approve this.');
+  if (!q || q.status !== 'pending') throw new Error('This request is already decided.');
+  if (ok) {
+    if (q.kind === 'report') S.applyReport(S.db.reports.find(r => r.id === q.reportId), q.action, q.note);
+    else if (q.kind === 'ban') { noAdminBan(q.target); S.ban(q.target, q.note || 'Banned by Trust & Safety'); }
+    else S.unban(q.target);
+  }
+  Object.assign(q, {status:ok ? 'approved' : 'declined', adminNote:note, decidedAt:Date.now(), decidedBy:m.id});
+  S.notify(q.by, `The admin ${ok ? 'approved' : 'declined'} your request to ${S.approvalText(q)}${note ? '. ' + note : ''}`, '#safety');
+};
 Demo.resolveGuardian = (gid, ok) => { const g = S.db.guardian.find(x => x.id === gid); S.resolveGuardian(gid, ok); if (ok && g.kind === 'accept') joinIfProject(S.contrib(g.ref)); };
 Demo.reviewShare = (gid, ok, note) => S.reviewShare(gid, ok, note);
 

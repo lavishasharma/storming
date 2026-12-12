@@ -1,6 +1,6 @@
 -- Storming's database rules, checked as real users would meet them: sign-up ages, who can see
 -- which ideas, guardian and Trust & Safety approvals, contributions, projects and files, reports
--- and bans, financers and notifications. Each t.ok / t.fails line is one check; the first that
+-- and bans with the admin's approval, financers and notifications. Each t.ok / t.fails line is one check; the first that
 -- fails stops the run with FAIL and its description.
 --
 -- Run against an empty PostgreSQL 16 (it creates and drops a database called storming_test):
@@ -32,6 +32,7 @@ grant execute on all functions in schema t to anon, authenticated, supabase_auth
 \set kai   '''00000000-0000-0000-0000-000000000007'''
 \set lee   '''00000000-0000-0000-0000-000000000008'''
 \set pat   '''00000000-0000-0000-0000-000000000009'''
+\set boss  '''00000000-0000-0000-0000-000000000010'''
 
 \echo '--- sign-up rules'
 set role supabase_auth_admin;
@@ -41,6 +42,7 @@ insert into auth.users (id, email, raw_user_meta_data) values
  (:dana,  'dana@example.com',  '{"name":"Dana Rivera","handle":"danarivera","role":"guardian","dob":"1979-08-21"}'),
  (:north, 'north@example.com', '{"name":"Northlight Pictures","handle":"northlight","role":"financer","fin_type":"Production house","dob":"1980-01-01"}'),
  (:modu,  'mod@example.com',   '{"name":"Trust and Safety","handle":"safety","role":"creator","dob":"1985-01-01"}'),
+ (:boss,  'admin@example.com', '{"name":"Storming Admin","handle":"admin","role":"creator","dob":"1980-01-01"}'),
  (:kai,   'kai@example.com',   '{"name":"Kai Mercer","handle":"kaimercer","role":"creator","dob":"1999-04-11"}');
 insert into auth.users (id, email, raw_user_meta_data) values
  (:sam, 'sam@example.com', jsonb_build_object('name','Sam Rivera','handle','samdraws','role','creator','dob',(current_date - interval '15 years')::date,'guardian_email','Dana@Example.com')),
@@ -50,9 +52,11 @@ select t.fails($$insert into auth.users (email, raw_user_meta_data) values ('tee
 select t.fails($$insert into auth.users (email, raw_user_meta_data) values ('solo@example.com', jsonb_build_object('name','Solo','handle','solo','role','creator','dob',(current_date - interval '15 years')::date))$$, '14-17 needs a guardian email');
 select t.fails($$insert into auth.users (email, raw_user_meta_data) values ('self@example.com', jsonb_build_object('name','Self','handle','selfie','role','creator','dob',(current_date - interval '15 years')::date,'guardian_email','self@example.com'))$$, 'a minor cannot name themselves as guardian');
 select t.fails($$insert into auth.users (email, raw_user_meta_data) values ('mod2@example.com', '{"name":"Fake mod","handle":"fakemod","role":"moderator","dob":"1990-01-01"}')$$, 'nobody can sign up as a moderator');
+select t.fails($$insert into auth.users (email, raw_user_meta_data) values ('admin2@example.com', '{"name":"Fake admin","handle":"fakeadmin","role":"admin","dob":"1990-01-01"}')$$, 'nobody can sign up as an admin');
 select t.fails($$insert into auth.users (email, raw_user_meta_data) values ('dup@example.com', '{"name":"Dup","handle":"MayaWrites","role":"creator","dob":"1990-01-01"}')$$, 'handles are unique, ignoring case');
 reset role;
 update public.profiles set role = 'moderator' where id = :modu;
+update public.profiles set role = 'admin' where id = :boss;
 
 select t.ok((select guardian_id from private_profiles where id = :sam) = :dana::uuid, 'Sam is linked to Dana by email at sign-up');
 select t.ok((select supervision from private_profiles where id = :sam) = 'pending', 'Sam''s supervision starts pending');
@@ -61,11 +65,12 @@ select t.ok((select guardian_id from private_profiles where id = :lee) is null, 
 \echo '--- profiles and private details'
 set request.jwt.claim.sub = :arjun;
 set role authenticated;
-select t.ok((select count(*) from profiles) = 8, 'everyone can see public profiles');
+select t.ok((select count(*) from profiles) = 9, 'everyone can see public profiles');
 select t.ok((select count(*) from private_profiles) = 1, 'Arjun sees only his own private details');
 select t.ok((select minor from profile_cards where id = :sam), 'profile cards mark Sam as supervised');
 select t.ok((select minor from profile_cards where id = :maya) = false, 'Maya is not supervised');
 select t.fails($$update profiles set role = 'moderator' where id = auth.uid()$$, 'Arjun cannot make himself a moderator');
+select t.fails($$update profiles set role = 'admin' where id = auth.uid()$$, 'Arjun cannot make himself an admin');
 select t.fails($$update profiles set status = 'active' where id = auth.uid()$$, 'Arjun cannot change his own status');
 update profiles set bio = 'Builds reliable software' where id = :arjun;
 update profiles set bio = 'hacked' where id = :maya;
@@ -277,9 +282,40 @@ select t.fails(format($$insert into reports (by_id, target_id, reason) values (%
 select t.fails(format($$select ban_user(%L, 'because')$$, :kai), 'only moderators can ban');
 set request.jwt.claim.sub = :modu;
 select t.ok((select count(*) from reports) = 2, 'moderators see every report');
-select decide_report((select id from reports where by_id = :maya), 'ban', 'Same premise, filed later') as ignore \gset
-select t.ok((select status from profiles where id = :kai) = 'banned', 'Kai is banned');
+select t.ok((select decide_report((select id from reports where by_id = :maya), 'ban', 'Same premise, filed later')) = 'requested', 'a moderator''s ban after a report goes to the admin');
+select t.ok((select status from profiles where id = :kai) = 'active', 'Kai stays active until the admin approves');
+select t.ok((select status from reports where by_id = :maya) = 'open', 'the report stays open while it waits');
+select t.fails(format($$select decide_report((select id from reports where by_id = %L), 'warn', '')$$, :maya), 'only one decision per report waits at a time');
+select t.ok((select decide_report((select id from reports where by_id is null), 'dismiss', '')) = 'requested', 'dismissing a report also goes to the admin');
+select t.ok((select ban_user(:arjun, 'Low feedback')) = 'requested', 'a ban from the low-feedback list goes to the admin');
+select t.fails(format($$select ban_user(%L, 'again')$$, :arjun), 'the same ban cannot be asked for twice');
+select t.fails(format($$select ban_user(%L, 'x')$$, :boss), 'nobody can ban the admin');
+select t.fails($$select decide_request((select id from admin_requests limit 1), true, '')$$, 'moderators cannot approve requests');
+select t.fails(format($$select apply_ban(%L, 'skip the admin')$$, :arjun), 'nobody can skip the admin by calling the ban step directly');
+reset role;
+select id as q_kai from admin_requests where kind = 'report' and action = 'ban' \gset
+select id as q_auto from admin_requests where kind = 'report' and action = 'dismiss' \gset
+select id as q_arjun from admin_requests where kind = 'ban' \gset
+set role authenticated;
+set request.jwt.claim.sub = :maya;
+select t.ok(not exists (select 1 from admin_requests), 'members cannot see admin requests');
+select t.fails(format($$select decide_request(%L, true, '')$$, :'q_kai'), 'members cannot approve requests');
+set request.jwt.claim.sub = :boss;
+select t.ok((select count(*) from notifications where text = 'Trust and Safety asks to ban Kai Mercer after a report') = 1, 'the admin is told what is waiting');
+select t.ok((select count(*) from admin_requests where status = 'pending') = 3, 'the admin sees every request');
+select t.ok((select count(*) from reports) = 2, 'the admin sees every report');
+select decide_request(:'q_kai', true, 'Agreed') as ignore \gset
+select t.ok((select status from profiles where id = :kai) = 'banned', 'after the admin approves, Kai is banned');
 select t.ok((select removed from ideas where id = '10000000-0000-0000-0000-000000000007'), 'the copy is removed');
+select t.fails(format($$select decide_request(%L, false, '')$$, :'q_kai'), 'a request is decided only once');
+select decide_request(:'q_arjun', false, 'One more chance') as ignore \gset
+select t.ok((select status from profiles where id = :arjun) = 'active', 'a declined ban changes nothing');
+select t.ok((select decide_report((select id from reports where by_id is null), 'dismiss', 'Covered by Maya''s report')) = 'done', 'the admin''s own decision takes effect straight away');
+select t.ok((select status from admin_requests where id = :'q_auto') = 'declined', 'it closes the moderator''s request on the same report');
+set request.jwt.claim.sub = :modu;
+select t.ok((select count(*) from notifications where text = 'The admin approved your request to ban Kai Mercer after a report. Agreed') = 1, 'the moderator is told the admin approved');
+select t.ok((select count(*) from notifications where text = 'The admin declined your request to ban Arjun Rao. One more chance') = 1, 'the moderator is told why the admin declined');
+select t.ok((select count(*) from notifications where text like 'The admin decided the report about Kai Mercer directly%') = 1, 'the moderator is told the admin decided directly');
 set request.jwt.claim.sub = :arjun;
 select t.ok(not exists (select 1 from ideas where author_id = :kai), 'others no longer see Kai''s ideas');
 set request.jwt.claim.sub = :kai;
@@ -348,8 +384,14 @@ delete from comments where id = '40000000-0000-0000-0000-000000000001';
 select t.ok(not exists (select 1 from comments where id = '40000000-0000-0000-0000-000000000001'), 'moderators remove comments');
 select clear_flag(:arjun) as ignore \gset
 select t.ok((select warnings from private_profiles where id = :arjun) = 1, 'keeping a low-feedback account adds a warning');
-select unban_user(:kai) as ignore \gset
-select t.ok((select status from profiles where id = :kai) = 'active', 'a ban is lifted after appeal');
+select t.ok((select unban_user(:kai)) = 'requested', 'lifting a ban after appeal goes to the admin');
+select t.ok((select status from profiles where id = :kai) = 'banned', 'Kai stays banned until the admin approves');
+set request.jwt.claim.sub = :boss;
+select t.ok((select count(*) from notifications where text = 'Trust and Safety asks to lift Kai Mercer’s ban') = 1, 'the admin is asked to lift the ban');
+select decide_request((select id from admin_requests where kind = 'unban'), true, '') as ignore \gset
+select t.ok((select status from profiles where id = :kai) = 'active', 'a ban is lifted after appeal and the admin''s approval');
+select t.ok((select ban_user(:kai, 'Second offence')) = 'done', 'the admin bans directly');
+select t.ok((select unban_user(:kai)) = 'done', 'and lifts a ban directly');
 set request.jwt.claim.sub = :maya;
 select t.ok((select count(*) from notifications where user_id = auth.uid()) > 0 and not exists (select 1 from notifications where user_id <> auth.uid()), 'notifications stay private');
 set request.jwt.claim.sub = :arjun;

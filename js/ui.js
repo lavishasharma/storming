@@ -47,7 +47,7 @@ const ICONS = {
 const ic = (n, s = 18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
 const initials = n => n.split(/\s+/).filter(w => /^[A-Za-zÀ-ɏ]/.test(w)).slice(0, 2).map(w => w[0]).join('').toUpperCase();
-const av = (u, cls = '') => `<span class="av ${cls} ${u.role === 'financer' || u.role === 'moderator' ? 'org' : ''}" style="--h:${hue(u.id)}" aria-hidden="true">${esc(initials(u.name))}</span>`;
+const av = (u, cls = '') => `<span class="av ${cls} ${u.role === 'financer' || S.isMod(u) ? 'org' : ''}" style="--h:${hue(u.id)}" aria-hidden="true">${esc(initials(u.name))}</span>`;
 const badges = u => {
   const b = [];
   if (u.status === 'banned') b.push('<span class="badge ban">Banned</span>');
@@ -55,6 +55,7 @@ const badges = u => {
   if (u.role === 'financer') b.push(`<span class="badge fin">${esc(u.finType)}</span>`);
   if (u.role === 'guardian') b.push('<span class="badge">Guardian</span>');
   if (u.role === 'moderator') b.push('<span class="badge fin">Moderator</span>');
+  if (u.role === 'admin') b.push('<span class="badge fin">Admin</span>');
   return b.join('');
 };
 const ulink = (u, size = 'sm', withBadges = false) => u ? `<a class="ulink" href="#profile-${esc(u.id)}">${av(u, size)}<span>${esc(u.name)}</span></a>${withBadges ? ' ' + badges(u) : ''}` : '';
