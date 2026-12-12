@@ -76,4 +76,4 @@ Commit and push. GitHub Pages serves the new version within a minute or two.
 - **Files** are up to 10 MB each. Only people who can see the project can open them. Bigger files belong in a connected tool such as Google Drive or GitHub.
 - **Idea ID** compares a new idea with the ideas its author can see. Other people's private drafts aren't checked.
 - **Page size**: each visit loads up to 1,000 rows per table. That's plenty for a young community; a large one would need paging.
-- **Testing the rules**: `supabase/schema.sql` was tested against PostgreSQL 16 with 162 checks covering sign-up ages, private ideas, guardian approvals, Trust & Safety checks on contact sharing, guardians who join late, contributions, projects and files, reports and bans, financers and notifications.
+- **Testing the rules**: `supabase/tests/rules.sql` checks `supabase/schema.sql` 162 ways on PostgreSQL 16: sign-up ages, private ideas, guardian approvals, Trust & Safety checks on contact sharing, guardians who join late, contributions, projects and files, reports and bans, financers and notifications. GitHub runs it on every push; the README says how to run it yourself.

@@ -1,5 +1,7 @@
 # Storming
 
+[![Database tests](https://github.com/lavishasharma/storming/actions/workflows/database-tests.yml/badge.svg)](https://github.com/lavishasharma/storming/actions/workflows/database-tests.yml)
+
 A place to share ideas and build them with other people, across music, fashion, movies, shows, plays, script writing, software, art, research, social work, business and law.
 
 You post an idea, and it gets a timestamp and a fingerprint. Collaborators answer your compatibility form, you accept the best ones, and the idea becomes a project with discussion, files, a work log and funding. Members aged 14 to 17 join with a parent or guardian.
@@ -119,13 +121,23 @@ https://lavishasharma.github.io/storming/?live is the same site on a real databa
 - Plain HTML, CSS and JavaScript, with no framework or build step. Hosted on GitHub Pages.
 - The demo works on sample data kept in the browser (`js/data.js`). The live version runs the same operations against Supabase (`js/cloud.js`), and `S.act` in `js/store.js` picks one.
 - The database is Supabase's Postgres. Row-level security on every table decides who can read and change what. Triggers set authors, timestamps and fingerprints on the server, and database functions handle every step that needs checking: accepting contributions, guardian and Trust & Safety approvals, starting and completing projects, moderation and bans. It's all in `supabase/schema.sql`.
-- The database rules were tested against PostgreSQL 16 with 162 checks.
-
 Run it on your own computer with any static server, for example:
 
 ```
 python -m http.server 5178 --directory storming
 ```
+
+## Tests
+
+`supabase/tests/rules.sql` checks the database rules 162 ways, signed in as each kind of user: sign-up ages, who can see which ideas, guardian and Trust & Safety approvals, guardians who join late, contributions, projects and files, reports and bans, financers and notifications. `supabase/tests/supabase-stand-in.sql` provides the few parts of Supabase the schema relies on, so it all runs on plain PostgreSQL 16.
+
+GitHub runs them on every push (see `.github/workflows/database-tests.yml`), and the badge at the top shows the latest result. To run them yourself against an empty PostgreSQL 16:
+
+```
+psql -v ON_ERROR_STOP=1 -q -d postgres -f supabase/tests/supabase-stand-in.sql -f supabase/schema.sql -f supabase/tests/rules.sql
+```
+
+It creates and then uses a throwaway database called `storming_test`, and ends with `ALL TESTS PASSED`.
 
 ## Features
 
@@ -141,6 +153,8 @@ python -m http.server 5178 --directory storming
 ## Files
 
 - `supabase/schema.sql`: the database. Tables, security rules, and functions for every step that needs checking.
+- `supabase/tests/`: the database checks and the Supabase stand-in they run on.
+- `.github/workflows/database-tests.yml`: runs the checks on GitHub.
 - `js/config.js`: the Supabase project URL and public key, used at `?live`.
 - `js/cloud.js`: live mode. Sign-in, loading what the signed-in person may see, live updates, files.
 - `js/data.js`: demo mode. The same operations on the sample data.
